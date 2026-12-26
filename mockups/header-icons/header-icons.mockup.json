@@ -1,11 +1,12 @@
 {
   "label": "Header icons",
-  "revision": "2",
+  "revision": "3",
   "status": "in-review",
   "variants": [
     { "value": "panel-local", "label": "A — Expand in panel" },
     { "value": "directional", "label": "B — Directional icons" },
     { "value": "labeled", "label": "C — Name the next layout" },
+    { "value": "panel-focus", "label": "D — Panel focus" },
     { "value": "current", "label": "Current layout" }
   ],
   "states": [

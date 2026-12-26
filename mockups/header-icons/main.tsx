@@ -10,7 +10,7 @@ import "../dev-toolbar/embed.css";
 const query = new URLSearchParams(location.search);
 const concept = query.get("concept");
 const state = query.get("state");
-const variant: Concept = concept === "directional" || concept === "labeled" || concept === "current" ? concept : "panel-local";
+const variant: Concept = concept === "directional" || concept === "labeled" || concept === "panel-focus" || concept === "current" ? concept : "panel-local";
 const layout: Layout = state === "hidden" || state === "expanded" ? state : "split";
 
 document.body.toggleAttribute("data-dev-preview", query.get("embed") === "1");
