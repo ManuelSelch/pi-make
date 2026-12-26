@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -27,7 +27,7 @@ async function setup() {
   };
   const commands = createCommands(config, new AbortController().signal, async () => {});
   const item: Run = { id: "task", ticket: "T-1", title: "Test", step: "merge", since: 0, attempts: 0 };
-  return { root, repository, remote, git, raw, commands, item };
+  return { root, repository, remote, git, raw, commands, item, pipelineModule };
 }
 
 test("uses a separate worktree, checks the integrated SHA, and reconciles repeat push", async () => {
@@ -35,14 +35,34 @@ test("uses a separate worktree, checks the integrated SHA, and reconciles repeat
   try {
     const path = await f.commands.checkout(f.item);
     expect(await f.commands.checkout(f.item)).toBe(path);
+    const marker = (cwd: string) => f.raw("-C", cwd, "rev-parse", "--path-format=absolute", "--git-path", "pi-pipeline-no-auto");
+    await access(marker(path));
+    await expect(access(marker(f.repository))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(f.raw("-C", path, "status", "--porcelain")).toBe("");
     await writeFile(join(path, "feature.txt"), "agent edit\n");
     const result = await f.commands.integrate(f.item);
     if (result.kind !== "ready") throw new Error("expected integrated candidate");
-    expect(await f.commands.check(path, result.candidate)).toEqual({ ok: true, detail: "" });
+    expect(await f.commands.check(path, result.candidate, f.item.id)).toEqual({ ok: true, detail: "" });
     expect(await f.commands.push(path, result.candidate)).toBe("accepted");
     expect(await f.commands.push(path, result.candidate)).toBe("accepted");
     expect(f.raw("-C", f.remote, "rev-parse", "main")).toBe(result.candidate.sha);
     expect(f.git("rev-parse", "HEAD")).toBe(result.candidate.base);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("only the pipeline's typed busy error is returned as contention", async () => {
+  const f = await setup();
+  try {
+    const path = await f.commands.checkout(f.item);
+    await writeFile(join(path, "feature.txt"), "agent edit\n");
+    const result = await f.commands.integrate(f.item);
+    if (result.kind !== "ready") throw new Error("expected integrated candidate");
+    const failWith = (code: string) => writeFile(f.pipelineModule, `export class Pipeline { async run() { throw Object.assign(new Error('Cannot start'), { code: '${code}' }); } }`);
+    await failWith("PI_PIPELINE_BUSY");
+
+    expect(await f.commands.check(path, result.candidate, f.item.id)).toEqual({ kind: "busy" });
+    await failWith("EACCES");
+    await expect(f.commands.check(path, result.candidate, f.item.id)).rejects.toThrow();
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
@@ -55,7 +75,12 @@ test("declines the old candidate when main advances and leaves conflicts in the 
     if (result.kind !== "ready") throw new Error("expected integrated candidate");
     await writeFile(join(f.repository, "feature.txt"), "human edit\n");
     f.git("commit", "-am", "human edit"); f.git("push", "origin", "main");
+    expect(await f.commands.check(path, result.candidate, f.item.id)).toEqual({ kind: "moved" });
     expect(await f.commands.push(path, result.candidate)).toBe("moved");
+    await writeFile(join(path, "feature.txt"), "unreviewed edit\n");
+    expect(await f.commands.check(path, result.candidate, f.item.id)).toEqual({ kind: "changed" });
+    expect(await f.commands.integrate({ ...f.item, candidate: result.candidate })).toEqual({ kind: "changed" });
+    f.raw("-C", path, "restore", "feature.txt");
     expect(await f.commands.integrate(f.item)).toEqual({ kind: "conflict" });
     expect(f.git("status", "--porcelain")).toBe("");
     expect(f.raw("-C", f.remote, "rev-parse", "main")).toBe(f.git("rev-parse", "HEAD"));

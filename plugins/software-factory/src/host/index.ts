@@ -159,6 +159,10 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
           } catch { return missing("unavailable"); }
           finally { configuring = false; }
         },
+        async "retry-checks"({ sessionId, id }) {
+          const current = await scope(sessionId);
+          return current?.verified() ? current.loop.retryChecks(id).catch(() => false) : false;
+        },
         async review({ sessionId, id }) {
           const current = await scope(sessionId);
           return current?.verified() ? current.loop.review(id).catch(() => null) : null;

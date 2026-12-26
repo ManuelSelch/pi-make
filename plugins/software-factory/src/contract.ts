@@ -8,7 +8,7 @@ export const boardSchema = z.object({
   branch: z.string(),
   active: z.array(task.extend({
     phase: z.enum(phases), since: z.number(), issue: z.enum(["local", "ci", "merge", "question", "approval", "review"]).optional(),
-    reason: z.string().max(800).optional(), sessionId: z.string().optional(), sessionPath: z.string().optional(), ciUrl: z.string().url().optional(),
+    canRetryChecks: z.boolean().optional(), reason: z.string().max(800).optional(), sessionId: z.string().optional(), sessionPath: z.string().optional(), ciUrl: z.string().url().optional(),
   })),
   queue: z.array(task),
   recent: z.array(task.extend({ since: z.number(), ciUrl: z.string().url().optional() })),
@@ -30,6 +30,7 @@ export const factoryContract = defineRemoteContract({
     board: { input: session, output: boardSchema },
     settings: { input: session, output: selection },
     configure: { input: session.extend({ account: z.string().min(1) }), output: selection },
+    "retry-checks": { input: session.extend({ id: z.string().min(1) }), output: z.boolean() },
     review: { input: session.extend({ id: z.string().min(1) }), output: review.nullable() },
     approve: { input: candidate, output: z.boolean() },
     "request-changes": { input: candidate.extend({ feedback: z.string().trim().min(1).max(10_000) }), output: z.boolean() },

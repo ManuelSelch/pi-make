@@ -1,0 +1,27 @@
+{
+  "label": "Factory: Retry local checks",
+  "revision": "r1",
+  "status": "approved",
+  "approvedVariant": "default",
+  "variants": [
+    {
+      "value": "default",
+      "label": "Default"
+    }
+  ],
+  "states": [
+    {
+      "value": "busy",
+      "label": "Pipeline busy"
+    },
+    {
+      "value": "main-moved",
+      "label": "Main moved"
+    },
+    {
+      "value": "checkout-changed",
+      "label": "Checkout changed"
+    }
+  ],
+  "toggles": []
+}

@@ -1,9 +1,10 @@
 import { ActionIcon, Anchor, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
 import { IconArrowBackUp, IconArrowUpRight, IconCheck, IconCircle, IconClock, IconGitBranch, IconList, IconRobot } from "@tabler/icons-react";
+import { useState } from "react";
 import { phases, type Board } from "../contract.js";
 
 type Run = Board["active"][number];
-type Props = { board: Board; openSession?(run: Run): void; openReview?(id: string): void };
+type Props = { board: Board; openSession?(run: Run): void; openReview?(id: string): void; retryChecks?(id: string): Promise<boolean> };
 const statusText = { unconfigured: "Configure the factory on this server.", "other-repo": "This repository isn’t configured for the factory.", unavailable: "The factory could not check for work.", ready: "" };
 const duration = (since: number) => {
   const seconds = Math.max(0, Math.floor((Date.now() - since) / 1000));
@@ -38,7 +39,24 @@ function Loop({ run }: { run: Run }) {
   </div>;
 }
 
-function RunCard({ run, openSession, openReview }: { run: Run; openSession?: Props["openSession"]; openReview?: Props["openReview"] }) {
+function RetryChecks({ id, retry }: { id: string; retry(id: string): Promise<boolean> }) {
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function submit() {
+    setPending(true);
+    setFailed(false);
+    if (!await retry(id).catch(() => false)) {
+      setPending(false);
+      setFailed(true);
+    }
+  }
+  return <Stack gap={4} align="start">
+    <Button size="compact-sm" variant="light" loading={pending} onClick={() => void submit()}>Retry local checks</Button>
+    {failed && <Text size="xs" c="orange" role="status">Could not queue local checks. Check the Factory connection and task status.</Text>}
+  </Stack>;
+}
+
+function RunCard({ run, openSession, openReview, retryChecks }: Omit<Props, "board"> & { run: Run }) {
   const canOpen = openSession && (run.sessionId || run.sessionPath);
   const review = run.issue === "review";
   return <Paper p="sm" withBorder bg="var(--sf-card)">
@@ -50,12 +68,13 @@ function RunCard({ run, openSession, openReview }: { run: Run; openSession?: Pro
     <Group gap={5} c="dimmed" mt={4}><IconClock size={13} aria-hidden="true"/><Text size="xs">{duration(run.since)} in this state</Text></Group>
     <Loop run={run}/>
     {(review || run.reason) && <Text c="orange" size="xs">{run.reason ?? "Manual review needed."}</Text>}
+    {run.canRetryChecks && retryChecks && <RetryChecks id={run.id} retry={retryChecks}/>}
     {run.issue === "approval" && openReview && <Button size="compact-sm" variant="light" onClick={() => openReview(run.id)}>Review changes</Button>}
     {run.issue === "merge" && <Text c="orange" size="xs">Resolving merge conflicts before fresh local checks.</Text>}
     {run.ciUrl && run.issue !== "question" && <Anchor href={run.ciUrl} size="xs" target="_blank" rel="noopener noreferrer">CI run</Anchor>}
   </Paper>;
 }
-export function FactoryBoard({ board, openSession, openReview }: Props) {
+export function FactoryBoard({ board, openSession, openReview, retryChecks }: Props) {
   const needsAttention = (run: Run) => run.issue === "question" || run.issue === "review" || run.issue === "approval";
   const inFlight = board.active.filter(run => !needsAttention(run));
   const needsYou = board.active.filter(needsAttention);
@@ -74,7 +93,7 @@ export function FactoryBoard({ board, openSession, openReview }: Props) {
       </Stack>
       {!!needsYou.length && <Stack gap="xs">
         <Title order={3} size="sm">Needs attention</Title>
-        {needsYou.map(run => <RunCard key={run.id} run={run} openSession={openSession} openReview={openReview}/>)}
+        {needsYou.map(run => <RunCard key={run.id} run={run} openSession={openSession} openReview={openReview} retryChecks={board.status === "ready" ? retryChecks : undefined}/>)}
       </Stack>}
       <Stack gap="xs">
         <Group gap={6}><IconList size={16} aria-hidden="true"/><Title order={3} size="sm">Queue</Title><Text size="xs" c="dimmed">{board.queue.length}</Text></Group>

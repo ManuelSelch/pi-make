@@ -34,6 +34,17 @@ test("a checked candidate waits in Approval and asks to open its review", () => 
   expect(screen.queryByRole("button", { name: "Approve push" })).toBeNull();
 });
 
+test("a saved pre-push check handoff offers retry, not push approval", () => {
+  const retryChecks = vi.fn().mockResolvedValue(true);
+  render(<MantineProvider env="test"><FactoryBoard board={board([{ ...run, phase: "Local checks", issue: "review", canRetryChecks: true }])} retryChecks={retryChecks}/></MantineProvider>);
+
+  fireEvent.click(screen.getByRole("button", { name: "Retry local checks" }));
+
+  expect(retryChecks).toHaveBeenCalledWith("one");
+  expect(screen.queryByRole("button", { name: "Review changes" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Approve push" })).toBeNull();
+});
+
 test("local retry uses the graph, not a local-log button or duplicate state label", () => {
   render(<MantineProvider env="test"><FactoryBoard board={board([{ ...run, issue: "local" }])}/></MantineProvider>);
   expect(screen.getByText("Local checks fail").closest('[data-active="true"]')).not.toBeNull();

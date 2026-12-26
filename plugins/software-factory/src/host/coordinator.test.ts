@@ -37,6 +37,69 @@ function fixture() {
   };
 }
 
+test("a busy pipeline stays in local checks across restart and never counts as a repair", async () => {
+  const f = fixture();
+  f.checked.mockResolvedValueOnce({ kind: "busy" });
+
+  await f.tick(4);
+  expect(f.control.board().active[0]).toMatchObject({ phase: "Local checks", reason: expect.stringContaining("Waiting") });
+  expect(f.runs[0]?.attempts).toBe(0);
+  f.restart();
+  await f.tick(2);
+
+  expect(f.control.board().active[0]).toMatchObject({ phase: "Approval" });
+  expect(f.push).not.toHaveBeenCalled();
+});
+
+test("a persistent lock hands off with a retry after the deadline", async () => {
+  const now = vi.spyOn(Date, "now");
+  try {
+    now.mockReturnValue(1000);
+    const f = fixture();
+    f.checked.mockResolvedValue({ kind: "busy" });
+    await f.tick(4);
+    now.mockReturnValue(1000 + 5 * 60_000);
+
+    await f.tick(2);
+
+    expect(f.control.board().active[0]).toMatchObject({ issue: "review", canRetryChecks: true, reason: expect.stringContaining("still busy") });
+    expect(f.runs[0]?.attempts).toBe(0);
+    expect(f.push).not.toHaveBeenCalled();
+  } finally { now.mockRestore(); }
+});
+
+test("retries PIC-33's saved pre-push handoff without another worker turn or push", async () => {
+  const f = fixture();
+  f.checked.mockRejectedValueOnce(new Error("pipeline busy"));
+  const prompt = vi.spyOn(f.ports, "prompt");
+  await f.tick(5);
+  f.restart();
+
+  expect(f.control.board().active[0]?.canRetryChecks).toBe(true);
+  expect(await f.control.retryChecks("id")).toBe(true);
+  expect(await f.control.retryChecks("id")).toBe(false);
+  await f.tick(3);
+
+  expect(f.checked).toHaveBeenLastCalledWith("/work", { sha: "candidate", base: "base" }, "id");
+  expect(prompt).toHaveBeenCalledTimes(1);
+  expect(f.control.board().active[0]).toMatchObject({ phase: "Approval" });
+  expect(f.push).not.toHaveBeenCalled();
+});
+
+test.each(["moved", "changed"] as const)("revalidates a saved candidate before retry: %s", async kind => {
+  const f = fixture();
+  f.checked.mockRejectedValueOnce(new Error("pipeline busy")).mockResolvedValueOnce({ kind });
+  const integrate = vi.spyOn(f.ports, "integrate");
+  await f.tick(5);
+
+  expect(await f.control.retryChecks("id")).toBe(true);
+  await f.tick(5);
+
+  expect(integrate).toHaveBeenCalledTimes(kind === "moved" ? 2 : 1);
+  expect(f.control.board().active[0]?.issue).toBe(kind === "moved" ? "approval" : "review");
+  expect(f.push).not.toHaveBeenCalled();
+});
+
 test("repairs locally then waits across a restart for approval before any push", async () => {
   const f = fixture();
   f.checked.mockResolvedValueOnce({ ok: false, detail: "unit failed" });

@@ -45,7 +45,11 @@ function ConnectedPanel({ host }: { host: PluginUIHost }) {
   }, [sessionId, request, connected, refreshKey]);
   const board = snapshot?.sessionId === sessionId ? snapshot?.board : undefined;
   if (!connected || !board) return <Text role="status" p="md" size="sm" c="dimmed">{connected ? "Loading factory…" : "Factory server disconnected."}</Text>;
-  return <><style>{boardStyles}</style><FactoryBoard board={board} openReview={id => { if (sessionId) setReview({ id, sessionId }); }} openSession={run => {
+  return <><style>{boardStyles}</style><FactoryBoard board={board} retryChecks={async id => {
+    if (!sessionId) return false;
+    try { return await request(client => client.plugin(factoryContract)["retry-checks"]({ sessionId, id })); }
+    finally { refresh(); }
+  }} openReview={id => { if (sessionId) setReview({ id, sessionId }); }} openSession={run => {
     if (run.sessionId && host.sessions.some(session => session.sessionId === run.sessionId)) { host.focusSession(run.sessionId); host.focusComposer(); }
     else if (run.sessionPath) host.openSavedSession?.(run.sessionPath);
   }}/>

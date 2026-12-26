@@ -18,10 +18,10 @@ const state = task.extend({
   request: z.string().optional(), answer: z.string().optional(),
   issue: z.enum(["local", "ci", "merge", "question", "approval", "review"]).optional(),
   candidate: z.object({ sha: z.string().regex(/^[a-f0-9]{40,64}$/), base: z.string().regex(/^[a-f0-9]{40,64}$/) }).optional(),
-  ciUrl: z.string().url().optional(), ciStarted: z.number().optional(), reason: z.string().optional(),
+  ciUrl: z.string().url().optional(), ciStarted: z.number().optional(), reason: z.string().optional(), pipelineBusySince: z.number().optional(),
   reviewerOwns: z.boolean().optional(),
   reviewId: z.string().uuid().optional(),
-  resumeTo: z.enum(["implement", "merge", "push"]).optional(),
+  resumeTo: z.enum(["implement", "merge", "check", "push"]).optional(),
   approval: z.object({ revision: z.string().uuid(), sha: z.string(), base: z.string() }).optional(),
 });
 export type Run = z.infer<typeof state>;

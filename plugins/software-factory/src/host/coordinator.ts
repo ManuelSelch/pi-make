@@ -22,8 +22,8 @@ export interface Ports {
   session(run: Run): Promise<{ sessionId: string; sessionPath?: string }>;
   prompt(id: string, message: string): Promise<void>;
   prepareCiRepair?(path: string): Promise<void>;
-  integrate(run: Run): Promise<{ kind: "conflict" } | { kind: "ready"; candidate: Candidate }>;
-  check(path: string, candidate: Candidate): Promise<{ ok: boolean; detail: string }>;
+  integrate(run: Run): Promise<{ kind: "conflict" } | { kind: "changed" } | { kind: "ready"; candidate: Candidate }>;
+  check(path: string, candidate: Candidate, id: string): Promise<{ ok: boolean; detail: string } | { kind: "busy" | "changed" | "moved" }>;
   inspect(path: string, candidate: Candidate): Promise<string | null>;
   push(path: string, candidate: Candidate): Promise<"accepted" | "moved">;
   ci(sha: string): Promise<{ outcome: "waiting" | "green" | "red" | "unavailable"; url?: string; detail?: string }>;
@@ -31,6 +31,17 @@ export interface Ports {
 const visiblePhase: Partial<Record<Run["step"], Phase>> = {
   claim: "Queued", implement: "Implementing", merge: "Merge", check: "Local checks", approval: "Approval", push: "Push", ci: "CI on main", complete: "CI on main",
 };
+const checkUnavailable = "The approved Pi pipeline could not run. Check its setup and approval.";
+const checkBusy = "The local pipeline is still busy. Retry local checks after the other run finishes.";
+const checkoutChanged = "The worktree changed after the candidate was saved. Inspect it before retrying.";
+const busyWaitMs = 5 * 60_000;
+
+function canRetryChecks(run: Run) {
+  // The earlier pre-push handoff (including PIC-33) already stores this exact reason.
+  return run.step === "review" && run.reviewerOwns && !!run.candidate && !!run.worktree && !run.approval &&
+    (run.reason === checkUnavailable || run.reason === checkBusy);
+}
+
 const kickoff = "Work on the assigned task in this worktree only. Do not push, modify the factory configuration, or use credentials. Make and test the patch. Call factory_report once at the end with ready, a question for the user, or a blocker. Use this tool instead of interactive confirmation or questionnaire tools. If you ask a question, stop after the tool call.";
 
 export function createCoordinator(ports: Ports) {
@@ -141,15 +152,30 @@ export function createCoordinator(ports: Ports) {
         try { result = await ports.integrate(run); }
         catch { if (!stopped()) await handoff(run, "Could not integrate the candidate with the configured target branch."); return; }
         if (stopped()) return;
+        if (result.kind === "changed") return handoff(run, checkoutChanged);
         if (result.kind === "conflict") return repair(run, "merge", "Resolve the existing merge conflicts in the factory worktree and finish the merge without discarding main's changes. Then report ready for fresh checks.");
         return move(run, "check", { candidate: result.candidate, issue: undefined, turn: undefined });
       }
       case "check": {
         if (!run.worktree || !run.candidate) return handoff(run, "The integrated candidate is missing.");
         let result: Awaited<ReturnType<Ports["check"]>>;
-        try { result = await ports.check(run.worktree, run.candidate); }
-        catch { if (!stopped()) await handoff(run, "The approved Pi pipeline could not run. Check its setup and approval."); return; }
+        try { result = await ports.check(run.worktree, run.candidate, run.id); }
+        catch { if (!stopped()) await handoff(run, checkUnavailable); return; }
         if (stopped()) return;
+        if ("kind" in result && result.kind === "busy") {
+          if (run.pipelineBusySince === undefined) {
+            run.pipelineBusySince = Date.now();
+            await save();
+          } else if (Date.now() - run.pipelineBusySince >= busyWaitMs) {
+            await handoff(run, checkBusy);
+          }
+          return;
+        }
+        run.pipelineBusySince = undefined;
+        if ("kind" in result) {
+          if (result.kind === "moved") return move(run, "merge");
+          return handoff(run, checkoutChanged);
+        }
         if (!result.ok) return repair(run, "local", `Local checks failed before push. Fix the issue and report ready.\n\n${result.detail}`);
         return move(run, "handoff", { issue: "approval", reviewId: randomUUID(), approval: undefined });
       }
@@ -217,6 +243,12 @@ export function createCoordinator(ports: Ports) {
   return {
     review: reviewCandidate,
     decide,
+    async retryChecks(id: string) {
+      const run = ports.runs.find(item => item.id === id);
+      if (stopped() || !run || !canRetryChecks(run)) return false;
+      await move(run, "resume", { resumeTo: "check", pipelineBusySince: undefined, reason: undefined, reviewId: undefined });
+      return true;
+    },
     canReconfigure: () => !ticking && !reviewing.size && ports.runs.every(run => run.step === "done" || run.step === "review"),
     async tick() {
       if (ticking || stopped()) return;
@@ -262,10 +294,12 @@ export function createCoordinator(ports: Ports) {
         status: available ? "ready" : "unavailable", branch: rules.branch,
         queue: queue.filter(item => !ports.runs.some(run => run.id === item.id)),
         active: ports.runs.filter(run => run.step !== "done").map(run => ({
-          ...task(run), phase: run.issue === "merge" ? "Merge" : visiblePhase[run.step] ?? (run.ciUrl ? "CI on main" : run.turn === "merge" ? "Merge" : "Implementing"), since: run.since,
+          ...task(run), phase: canRetryChecks(run) || run.resumeTo === "check" || run.reason === checkoutChanged ? "Local checks" : run.issue === "merge" ? "Merge" : visiblePhase[run.step] ?? (run.ciUrl ? "CI on main" : run.turn === "merge" ? "Merge" : "Implementing"), since: run.since,
           ...(run.issue && (run.issue !== "approval" || run.step === "approval") ? { issue: run.issue } : {}), ...(run.sessionId ? { sessionId: run.sessionId } : {}),
           ...(run.sessionPath ? { sessionPath: run.sessionPath } : {}), ...(run.ciUrl ? { ciUrl: run.ciUrl } : {}),
-          ...((run.step === "review" || run.step === "resume" || run.step === "merge") && run.reason ? { reason: run.reason.split("\n")[0]?.slice(0, 800) } : {}),
+          ...(run.step === "check" && run.pipelineBusySince !== undefined ? { reason: "Waiting for the local pipeline to become available." } :
+            (run.step === "review" || run.step === "resume" || run.step === "merge") && run.reason ? { reason: run.reason.split("\n")[0]?.slice(0, 800) } : {}),
+          ...(canRetryChecks(run) ? { canRetryChecks: true } : {}),
         })),
         recent: ports.runs.filter(run => run.step === "done").slice(-5).reverse().map(run => ({
           ...task(run), since: run.since, ...(run.ciUrl ? { ciUrl: run.ciUrl } : {}),

@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { join, relative } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { canonicalGitHubRemote, type Config } from "./config.js";
@@ -21,9 +21,12 @@ const pipeline = new Pipeline(process.cwd());
 const stop = new AbortController();
 process.once('SIGTERM', () => stop.abort());
 process.once('SIGINT', () => stop.abort());
-const results = await pipeline.run('all', { signal: stop.signal });
+const results = await pipeline.run('all', { signal: stop.signal }).catch(error => {
+  if (error?.code === 'PI_PIPELINE_BUSY') return null;
+  throw error;
+});
 const { open } = await import('node:fs/promises');
-for (const result of results) if (result.outcome !== 'passed' && result.logPath) {
+for (const result of results ?? []) if (result.outcome !== 'passed' && result.logPath) {
   const file = await open(result.logPath, 'r').catch(() => undefined);
   if (!file) continue;
   try { const stat = await file.stat(); const length = Math.min(stat.size, 4500); const buf = Buffer.alloc(length); const { bytesRead } = await file.read(buf, 0, length, stat.size - length); result.excerpt = buf.subarray(0, bytesRead).toString(); } finally { await file.close(); }
@@ -65,12 +68,26 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
   async function assertCandidate(path: string, candidate: NonNullable<Run["candidate"]>) {
     if (!await currentCandidate(path, candidate)) throw new Error("Factory candidate changed after it was sealed.");
   }
+  function taskPath(id: string) {
+    return join(config.worktrees, branch(id).slice("software-factory/".length));
+  }
+  async function markWorktree(id: string, path: string) {
+    const base = await realpath(config.worktrees);
+    const expected = join(base, branch(id).slice("software-factory/".length));
+    if (await realpath(path) !== expected || await gitCommon(path) !== await gitCommon(config.repository) || await git(path, "branch", "--show-current") !== branch(id))
+      throw new Error("Factory worktree ownership check failed.");
+    // The Pi pipeline extension reads this private Git worktree metadata, not a tracked config change.
+    const marker = await git(path, "rev-parse", "--path-format=absolute", "--git-path", "pi-pipeline-no-auto");
+    await writeFile(marker, "", { flag: "wx", mode: 0o600 }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+    return expected;
+  }
   const ports: Pick<Ports, "checkout" | "prepareCiRepair" | "integrate" | "check" | "inspect" | "push" | "ci"> = {
     async checkout(item) {
       const name = branch(item.id);
-      const path = join(config.worktrees, name.slice("software-factory/".length));
+      const path = taskPath(item.id);
       await mkdir(config.worktrees, { recursive: true, mode: 0o700 });
-      const base = await realpath(config.worktrees);
       const found = await lstat(path).catch((error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return undefined;
         throw error;
@@ -79,9 +96,7 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
         const main = await fetchBase();
         await git(config.repository, "worktree", "add", "-b", name, "--", path, main);
       }
-      if (dirname(await realpath(path)) !== base || await gitCommon(path) !== await gitCommon(config.repository) || await git(path, "branch", "--show-current") !== name)
-        throw new Error("Factory worktree ownership check failed.");
-      return realpath(path);
+      return markWorktree(item.id, path);
     },
     async prepareCiRepair(path) {
       if (await git(path, "status", "--porcelain")) throw new Error("Cannot prepare a repair in a dirty checkout.");
@@ -89,8 +104,9 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
     },
     async integrate(item) {
       const path = await ports.checkout(item);
-      if (await conflicts(path)) return { kind: "conflict" };
       const base = await fetchBase();
+      if (item.candidate && !await currentCandidate(path, item.candidate)) return { kind: "changed" };
+      if (await conflicts(path)) return { kind: "conflict" };
       if (await git(path, "status", "--porcelain")) await git(path, "add", "-A", "--", ".");
       const staged = await git(path, "diff", "--cached", "--name-only");
       const mergeHead = await git(path, "rev-parse", "--verify", "-q", "MERGE_HEAD").catch(() => "");
@@ -106,15 +122,19 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       await assertCandidate(path, candidate);
       return { kind: "ready", candidate };
     },
-    async check(path, candidate) {
+    async check(path, candidate, id) {
+      await markWorktree(id, path);
+      if (!await currentCandidate(path, candidate)) return { kind: "changed" };
+      if (await fetchBase() !== candidate.base) return { kind: "moved" };
       await assertCandidate(path, candidate);
       // Fail closed on modified pipeline definitions, even if an old approval exists for the new contents.
       if (await git(path, "diff", "--name-only", candidate.base, candidate.sha, "--", ".pi/pipeline.yaml", ".github/workflows"))
         throw new Error("Pipeline or GitHub Actions definition changed.");
       const raw = await run(process.execPath, ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e", pipelineRunner, config.pipelineModule], path, 1_800_000);
-      const results = z.array(pipelineResult).min(1).parse(JSON.parse(raw));
-      await assertCandidate(path, candidate);
-      if (results.some(result => result.changedDuringRun)) throw new Error("The checkout changed during verification.");
+      const output: unknown = JSON.parse(raw);
+      if (output === null) return { kind: "busy" };
+      const results = z.array(pipelineResult).min(1).parse(output);
+      if (!await currentCandidate(path, candidate) || results.some(result => result.changedDuringRun)) return { kind: "changed" };
       const failed = results.filter(result => result.outcome !== "passed");
       return { ok: !failed.length, detail: failed.map(result => `${result.suite}${result.job ? `/${result.job}` : ""}: ${result.outcome}\n${result.excerpt ?? ""}`).join("\n").slice(-6500) };
     },
