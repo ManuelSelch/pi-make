@@ -1,6 +1,6 @@
 {
   "label": "Header icons",
-  "revision": "1",
+  "revision": "2",
   "status": "in-review",
   "variants": [
     { "value": "panel-local", "label": "A — Expand in panel" },

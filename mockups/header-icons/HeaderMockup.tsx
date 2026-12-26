@@ -91,7 +91,7 @@ export function HeaderMockup({ variant, initialLayout }: { variant: Concept; ini
       </div>}
       <div className="layout-actions" role="group" aria-label="Side panel layout">
         {!localResize && panelOpen && resize}
-        {layout !== "expanded" && <IconButton label={panelOpen ? "Hide side panel" : "Show side panel"} expanded={panelOpen}
+        {(localResize || layout !== "expanded") && <IconButton label={panelOpen ? "Hide side panel" : "Show side panel"} expanded={panelOpen}
           controls="side-panel" active={panelOpen} onClick={() => setLayout(panelOpen ? "hidden" : "split")}><IconLayoutSidebarRight size={19} /></IconButton>}
       </div>
     </header>
