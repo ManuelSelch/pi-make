@@ -24,7 +24,7 @@ beforeEach(async () => {
     return { id: `new-runtime-${adapter.snapshot().sessionId}`, cwd: adapter.snapshot().projectPath };
   });
   await page.setContent(`<main><section aria-label="Session activity"></section></main><nav aria-label="Sessions"></nav>
-    <dialog aria-label="Quick switcher"><input aria-label="Search folders, worktrees, sessions and actions"><button>/ Actions</button><button role="option">Action: Open folder</button><button role="option">Action: New session</button></dialog>
+    <dialog aria-label="Quick switcher"><input aria-label="Search folders, worktrees, sessions, actions and skills"><button>/ Actions</button><button role="option">Action: Open folder</button><button role="option">Action: New session</button></dialog>
     <dialog aria-label="Open server folder"><label>Server folder path<input></label><button aria-label="Go to path"></button><button>Open</button></dialog>
     <script>
     const nav = document.querySelector('nav');

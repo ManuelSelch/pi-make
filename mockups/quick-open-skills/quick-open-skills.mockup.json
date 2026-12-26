@@ -1,0 +1,23 @@
+{
+  "label": "Quick Open Skills",
+  "revision": "2",
+  "status": "approved",
+  "approvedVariant": "scope",
+  "variants": [
+    {
+      "value": "scope",
+      "label": "Skills scope"
+    }
+  ],
+  "states": [
+    {
+      "value": "recent",
+      "label": "Recent sessions"
+    },
+    {
+      "value": "no-skills",
+      "label": "No skills available"
+    }
+  ],
+  "toggles": []
+}

@@ -138,7 +138,7 @@ export class BrowserSessionsDriver {
   }
 
   private worktreeInput(): Locator {
-    return this.page.getByRole("dialog", { name: "Quick switcher" }).getByRole("textbox", { name: "Search folders, worktrees, sessions and actions" });
+    return this.page.getByRole("dialog", { name: "Quick switcher" }).getByRole("textbox", { name: "Search folders, worktrees, sessions, actions and skills" });
   }
   private worktreePath(branch: string): string {
     const repository = this.world.projectPath;

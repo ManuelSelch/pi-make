@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Button, Group, Loader, ScrollArea, Stack, Text, TextInput, UnstyledButton } from "@mantine/core";
-import { IconBolt, IconClockPause, IconFolder, IconFolderPlus, IconGitBranch } from "@tabler/icons-react";
+import { IconBolt, IconBook, IconClockPause, IconFolder, IconFolderPlus, IconGitBranch } from "@tabler/icons-react";
 import { InboxStatus } from "../../inbox/components/InboxStatus.js";
 import classes from "./QuickOpen.module.css";
 import type { ProjectCatalogue, Tab } from "../../../../types/view-types.js";
-import { buildQuickOpenItems, folderSearchChoices, parseQuickOpenQuery, rankQuickOpen, type QuickOpenItem } from "../utils/quick-open.js";
+import { buildQuickOpenItems, folderSearchChoices, parseQuickOpenQuery, rankQuickOpen, skillPrefix, type QuickOpenAction, type QuickOpenItem } from "../utils/quick-open.js";
 import { relativeTime } from "../../../../utils/relative-time.js";
 import { usePointerModality } from "../../../../hooks/usePointerModality.js";
 import { WorkspaceModal } from "../../../../components/WorkspaceModal.js";
@@ -39,8 +39,8 @@ interface QuickOpenProps {
   laterPaths?: ReadonlySet<string>;
 }
 
-const resultTypes: Record<QuickOpenItem["kind"], string> = { session: "Session", project: "Folder", worktree: "Worktree", projectAction: "Folder action", action: "Action" };
-const resultIcons = { project: IconFolder, worktree: IconGitBranch, projectAction: IconFolderPlus, action: IconBolt } as const;
+const resultTypes: Record<QuickOpenItem["kind"], string> = { session: "Session", project: "Folder", worktree: "Worktree", projectAction: "Folder action", action: "Action", skill: "Skill" };
+const resultIcons = { project: IconFolder, worktree: IconGitBranch, projectAction: IconFolderPlus, action: IconBolt, skill: IconBook } as const;
 const iconStyle = { flexShrink: 0, color: "var(--mantine-color-dimmed)" } as const;
 const scopes = [
   { prefix: "", label: "All", kind: undefined },
@@ -48,6 +48,7 @@ const scopes = [
   { prefix: "%", label: "% Worktrees", kind: "worktree" },
   { prefix: "@", label: "@ Sessions", kind: "session" },
   { prefix: "/", label: "/ Actions", kind: "action" },
+  { prefix: skillPrefix, label: "Skills", kind: "skill" },
 ] as const;
 
 function resultTitle(item: QuickOpenItem): string {
@@ -60,6 +61,7 @@ function actionRowContext(item: QuickOpenItem) {
 }
 
 function resultContext(item: QuickOpenItem): string {
+  if (item.kind === "skill") return "";
   if (item.kind === "action") {
     const context = actionRowContext(item);
     return [context?.repository, context?.branch].filter(Boolean).join(", ");
@@ -101,8 +103,10 @@ export function QuickOpen({ opened, initialQuery = "", request = 0, onClose, onO
   const { pointerActive, onPointerMove, reset: resetPointerModality } = usePointerModality();
 
   // A spaced action prefix is used by contextual app menus, not by Pi slash discovery.
-  const nativeActions = (query.startsWith("/ ") ? noCommands : piCommands).filter(command => !actions.some(action => action.alias === command.name)).map((command): SessionAction => ({
-    id: `pi:${command.name}`, name: command.name, alias: command.name, description: command.description ?? "",
+  const nativeActions = (query.startsWith("/ ") ? noCommands : piCommands).filter(command => !actions.some(action => action.alias === command.name)).map((command): QuickOpenAction => ({
+    id: `pi:${command.name}`, alias: command.name, description: command.description ?? "",
+    name: command.source === "skill" ? command.name.replace(/^skill:/, "") : command.name,
+    kind: command.source === "skill" ? "skill" : undefined,
     run: () => { if (sessionId) runPiCommand?.(`/${command.name}`, sessionId); },
   }));
   const availableActions = [...actions, ...nativeActions];
@@ -133,7 +137,7 @@ export function QuickOpen({ opened, initialQuery = "", request = 0, onClose, onO
   const emptyText = parseQuickOpenQuery(query).text
     ? `Nothing matches “${query.trim()}”.`
     : scopeKind
-      ? `No ${{ session: "sessions", project: "folders", worktree: "worktrees", action: "actions" }[scopeKind]} available.`
+      ? `No ${{ session: "sessions", project: "folders", worktree: "worktrees", action: "actions", skill: "skills" }[scopeKind]} available.`
       : catalogue.projects.length === 0
         ? "No folders or sessions yet. Open a folder to get started."
         : "No recent sessions. Search or choose a scope.";
@@ -259,7 +263,7 @@ export function QuickOpen({ opened, initialQuery = "", request = 0, onClose, onO
       if (item.sessionId) onFocusSession(item.sessionId);
       else if (item.sessionPath) onOpenSession(item.sessionPath);
     }
-    else if (item.kind === "action") item.action?.run();
+    else if (item.kind === "action" || item.kind === "skill") item.action?.run();
     else if (item.kind === "projectAction") {
       if (item.targetPath) onNewSession(item.targetPath);
     } else onOpenProject(item.path);
@@ -287,9 +291,10 @@ export function QuickOpen({ opened, initialQuery = "", request = 0, onClose, onO
       const current = scopes.findIndex(scope => scope.kind === scopeKind);
       const step = event.shiftKey ? -1 : 1;
       const next = scopes[(current + step + scopes.length) % scopes.length]!;
-      const search = editing ? returnSearch.current?.query ?? "" : query;
+      const search = (editing ? returnSearch.current?.query ?? "" : query).trim();
+      const previous = scopes.find(scope => scope.kind === parseQuickOpenQuery(search).kind);
       returnSearch.current = undefined;
-      update(`${next.prefix}${search.trim().replace(/^[#%@/]\s*/, "")}`);
+      update(next.prefix + search.slice(previous?.prefix.length ?? 0).trimStart());
       return;
     }
     if (editing) {
@@ -324,8 +329,8 @@ export function QuickOpen({ opened, initialQuery = "", request = 0, onClose, onO
         <TextInput
           ref={inputRef}
           data-autofocus
-          aria-label="Search folders, worktrees, sessions and actions"
-          placeholder="Search folders, worktrees, sessions and actions…"
+          aria-label="Search folders, worktrees, sessions, actions and skills"
+          placeholder="Search folders, worktrees, sessions, actions and skills…"
           value={query}
           readOnly={pending}
           onChange={(event) => {
@@ -374,7 +379,7 @@ export function QuickOpen({ opened, initialQuery = "", request = 0, onClose, onO
           offsetScrollbars="y"
           styles={{ root: { overflowX: "hidden" }, viewport: { overflowX: "hidden", paddingInlineEnd: 8 } }}
         >
-          <Stack gap={2} role="listbox" aria-label="Folders, worktrees, sessions and actions" style={{ width: "100%", minWidth: 0, overflowX: "hidden", boxSizing: "border-box" }}>
+          <Stack gap={2} role="listbox" aria-label="Folders, worktrees, sessions, actions and skills" style={{ width: "100%", minWidth: 0, overflowX: "hidden", boxSizing: "border-box" }}>
             {results.length === 0 ? (
               <Text size="sm" c="dimmed" p="8px 12px">{emptyText}</Text>
             ) : null}
@@ -398,7 +403,7 @@ export function QuickOpen({ opened, initialQuery = "", request = 0, onClose, onO
                     const Icon = resultIcons[item.kind];
                     return <Icon size={16} aria-hidden="true" style={iconStyle} />;
                   })()}
-                  {item.kind === "action" ? <Group gap="xs" wrap="nowrap" flex={1} style={{ minWidth: 0 }}>
+                  {item.action ? <Group gap="xs" wrap="nowrap" flex={1} style={{ minWidth: 0 }}>
                     <Text size="sm" maw={actionContext ? "65%" : "100%"} style={{ flexShrink: 0 }} truncate>{resultTitle(item)}</Text>
                     {actionContext && <Group gap={6} wrap="nowrap" style={{ minWidth: 0 }}>
                       {actionContext.repository && <Text size="xs" c="dimmed" truncate>{actionContext.repository}</Text>}
