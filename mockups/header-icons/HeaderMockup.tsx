@@ -11,37 +11,37 @@ export type Layout = "hidden" | "split" | "expanded";
 type Session = "open" | "closed" | "later" | "archived";
 const sessionResult = { closed: "Session view closed", later: "Session moved to Later", archived: "Session archived" };
 
-type IconButtonProps = { label: string; children: ReactNode; onClick: () => void; expanded?: boolean; controls?: string; active?: boolean };
-function IconButton({ label, children, onClick, expanded, controls, active }: IconButtonProps) {
+type IconButtonProps = { label: string; children: ReactNode; onClick: () => void; expanded?: boolean; controls?: string; active?: boolean; pressed?: boolean };
+function IconButton({ label, children, onClick, expanded, controls, active, pressed }: IconButtonProps) {
   return <ActionIcon size={34} variant="subtle" color="gray" className="icon-button"
-    aria-label={label} aria-expanded={expanded} aria-controls={controls} data-active={active || undefined}
+    aria-label={label} aria-expanded={expanded} aria-pressed={pressed} aria-controls={controls} data-active={(active || pressed) || undefined}
     data-element={label} onClick={onClick}>{children}</ActionIcon>;
 }
 
 function ResizeControl({ variant, layout, onClick }: { variant: Concept; layout: Layout; onClick: () => void }) {
   const expanded = layout === "expanded";
   const label = expanded ? "Restore split view" : "Expand side panel";
-  if (variant === "labeled" || variant === "panel-focus") {
-    const text = variant === "panel-focus"
-      ? expanded ? "Back to split view" : "Expand panel"
-      : expanded ? "Split view" : "Panel only";
-    return <Button className="layout-label" h={34} variant="subtle" color="gray" size="compact-sm"
-      aria-controls="side-panel" data-element={label} onClick={onClick}>{text}</Button>;
-  }
+  if (variant === "labeled") return <Button className="layout-label" h={34} variant="subtle" color="gray" size="compact-sm"
+    aria-controls="side-panel" data-element={label} onClick={onClick}>{expanded ? "Split view" : "Panel only"}</Button>;
 
   const fullscreen = variant === "current";
   const Glyph = fullscreen ? (expanded ? IconArrowsMinimize : IconArrowsMaximize) : (expanded ? IconLayoutColumns : IconArrowBarToLeft);
   return <IconButton label={label} controls="side-panel" onClick={onClick}><Glyph size={19} /></IconButton>;
 }
 
-function SidePanel({ layout, resize, textOnly }: { layout: Layout; resize?: ReactNode; textOnly: boolean }) {
-  const [active, setActive] = useState<"files" | "previews">("files");
+const panelViews = [
+  { id: "files", label: "Files", Glyph: IconFolder },
+  { id: "previews", label: "Previews", Glyph: IconWorld },
+] as const;
+
+function SidePanel({ layout, resize, iconOnly }: { layout: Layout; resize?: ReactNode; iconOnly: boolean }) {
+  const [active, setActive] = useState<(typeof panelViews)[number]["id"]>("files");
   return <aside id="side-panel" aria-label="Side panel" className="side-panel" hidden={layout === "hidden"}>
     <div className="panel-bar" data-element="Side panel toolbar">
-      <Button variant="subtle" color="gray" size="compact-sm" leftSection={textOnly ? undefined : <IconFolder size={15} />}
-        className="panel-tab" aria-pressed={active === "files"} onClick={() => setActive("files")}>Files</Button>
-      <Button variant="subtle" color="gray" size="compact-sm" leftSection={textOnly ? undefined : <IconWorld size={15} />}
-        className="panel-tab" aria-pressed={active === "previews"} onClick={() => setActive("previews")}>Previews</Button>
+      {panelViews.map(({ id, label, Glyph }) => iconOnly
+        ? <IconButton key={id} label={label} pressed={active === id} onClick={() => setActive(id)}><Glyph size={19} /></IconButton>
+        : <Button key={id} variant="subtle" color="gray" size="compact-sm" leftSection={<Glyph size={15} />}
+          className="panel-tab" aria-pressed={active === id} onClick={() => setActive(id)}>{label}</Button>)}
       {resize && <div className="panel-resize">{resize}</div>}
     </div>
     {active === "files" ? <ul className="file-list">
@@ -106,7 +106,7 @@ export function HeaderMockup({ variant, initialLayout }: { variant: Concept; ini
         <Button size="compact-sm" variant="subtle" color="gray" onClick={() => { changeSession("open"); setSessionsOpen(false); }}>Header icons</Button>
       </nav>
       {layout !== "expanded" && <SessionContent session={session} reopen={() => changeSession("open")} />}
-      <SidePanel layout={layout} resize={localResize ? resize : undefined} textOnly={variant === "panel-focus"} />
+      <SidePanel layout={layout} resize={localResize ? resize : undefined} iconOnly={variant === "panel-focus"} />
     </div>
   </div>;
 }
