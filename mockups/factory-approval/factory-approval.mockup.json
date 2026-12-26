@@ -1,0 +1,13 @@
+{
+  "label": "Factory approval and setup",
+  "revision": "1",
+  "status": "approved",
+  "approvedVariant": "direct",
+  "variants": [{ "value": "direct", "label": "Direct to main" }],
+  "states": [
+    { "value": "approval", "label": "Awaiting approval" },
+    { "value": "settings", "label": "Plugin settings" },
+    { "value": "stale", "label": "Main advanced" }
+  ],
+  "toggles": []
+}

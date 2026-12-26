@@ -18,7 +18,7 @@ export function GlobalKeyboardController() {
     busy: chat.state.status === "running" || chat.state.status === "aborting",
     abort: chat.abort,
     sidebarOpen: overlays.state.projects && overlays.projectsPresentation === "sidebar",
-    desktop: overlays.projectsPresentation === "sidebar",
+    desktop: overlays.projectsPresentation === "sidebar" && !panel.expanded,
     toggleProjects: () => { overlays.toggle("projects"); focusComposer(); },
     closeProjects: () => overlays.close("projects"),
     panelExpanded: panel.expanded,

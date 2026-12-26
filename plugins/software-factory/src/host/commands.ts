@@ -1,0 +1,173 @@
+import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
+import { promisify } from "node:util";
+import { z } from "zod";
+import { canonicalGitHubRemote, type Config } from "./config.js";
+import type { Ports } from "./coordinator.js";
+import type { Run } from "./state.js";
+
+const exec = promisify(execFile);
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+const sha = z.string().regex(/^[a-f0-9]{40,64}$/);
+const pipelineResult = z.object({ suite: z.string(), job: z.string().optional(), outcome: z.string(), changedDuringRun: z.boolean().optional(), excerpt: z.string().optional(), logPath: z.string().optional() });
+const ciResult = z.array(z.object({ status: z.string(), conclusion: z.string(), url: z.string().url(), headSha: z.string(), databaseId: z.number().int() }));
+const pipelineRunner = `
+const { Pipeline } = await import(process.argv[1]);
+if (typeof Pipeline !== 'function') throw new Error('Invalid pipeline module');
+const pipeline = new Pipeline(process.cwd());
+const stop = new AbortController();
+process.once('SIGTERM', () => stop.abort());
+process.once('SIGINT', () => stop.abort());
+const results = await pipeline.run('all', { signal: stop.signal });
+const { open } = await import('node:fs/promises');
+for (const result of results) if (result.outcome !== 'passed' && result.logPath) {
+  const file = await open(result.logPath, 'r').catch(() => undefined);
+  if (!file) continue;
+  try { const stat = await file.stat(); const length = Math.min(stat.size, 4500); const buf = Buffer.alloc(length); const { bytesRead } = await file.read(buf, 0, length, stat.size - length); result.excerpt = buf.subarray(0, bytesRead).toString(); } finally { await file.close(); }
+}
+process.stdout.write(JSON.stringify(results));
+`;
+
+export function createCommands(config: Config, signal: AbortSignal, verifyTarget?: () => Promise<void>) {
+  const remoteRef = `refs/software-factory/${digest(`${config.remote}\0${config.branch}`).slice(0, 20)}`;
+  const branch = (id: string) => `software-factory/${digest(`${config.kaneoProjectId}\0${id}`).slice(0, 20)}`;
+  const run = async (command: string, args: string[], cwd: string, timeout = 60_000) => (await exec(command, args, {
+    cwd, signal, timeout, maxBuffer: 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
+  })).stdout.trim();
+  const git = (cwd: string, ...args: string[]) => run("git", ["-c", "core.hooksPath=/dev/null", ...args], cwd);
+  const gitCommon = async (path: string) => realpath(await git(path, "rev-parse", "--path-format=absolute", "--git-common-dir"));
+  async function verifyRemote() {
+    if (verifyTarget) return verifyTarget();
+    const [remote, push] = await Promise.all([
+      git(config.repository, "remote", "get-url", config.remote),
+      git(config.repository, "remote", "get-url", "--push", config.remote),
+    ]);
+    if ([remote, push].some(url => canonicalGitHubRemote(url) !== config.githubRepository)) throw new Error("The configured GitHub origin changed.");
+  }
+  async function fetchBase() {
+    await verifyRemote();
+    await git(config.repository, "fetch", "--no-tags", "--", config.remote, `+refs/heads/${config.branch}:${remoteRef}`);
+    return sha.parse(await git(config.repository, "rev-parse", remoteRef));
+  }
+  async function ancestor(a: string, b: string, path: string) {
+    return git(path, "merge-base", "--is-ancestor", a, b).then(() => true, error => {
+      if ((error as { code?: number }).code === 1) return false;
+      throw error;
+    });
+  }
+  async function conflicts(path: string) { return (await git(path, "ls-files", "--unmerged")) !== ""; }
+  async function currentCandidate(path: string, candidate: NonNullable<Run["candidate"]>) {
+    return await git(path, "rev-parse", "HEAD") === candidate.sha && !await git(path, "status", "--porcelain");
+  }
+  async function assertCandidate(path: string, candidate: NonNullable<Run["candidate"]>) {
+    if (!await currentCandidate(path, candidate)) throw new Error("Factory candidate changed after it was sealed.");
+  }
+  const ports: Pick<Ports, "checkout" | "prepareCiRepair" | "integrate" | "check" | "inspect" | "push" | "ci"> = {
+    async checkout(item) {
+      const name = branch(item.id);
+      const path = join(config.worktrees, name.slice("software-factory/".length));
+      await mkdir(config.worktrees, { recursive: true, mode: 0o700 });
+      const base = await realpath(config.worktrees);
+      const found = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      if (!found) {
+        const main = await fetchBase();
+        await git(config.repository, "worktree", "add", "-b", name, "--", path, main);
+      }
+      if (dirname(await realpath(path)) !== base || await gitCommon(path) !== await gitCommon(config.repository) || await git(path, "branch", "--show-current") !== name)
+        throw new Error("Factory worktree ownership check failed.");
+      return realpath(path);
+    },
+    async prepareCiRepair(path) {
+      if (await git(path, "status", "--porcelain")) throw new Error("Cannot prepare a repair in a dirty checkout.");
+      await git(path, "merge", "--ff-only", await fetchBase());
+    },
+    async integrate(item) {
+      const path = await ports.checkout(item);
+      if (await conflicts(path)) return { kind: "conflict" };
+      const base = await fetchBase();
+      if (await git(path, "status", "--porcelain")) await git(path, "add", "-A", "--", ".");
+      const staged = await git(path, "diff", "--cached", "--name-only");
+      const mergeHead = await git(path, "rev-parse", "--verify", "-q", "MERGE_HEAD").catch(() => "");
+      if (staged || mergeHead) await git(path, "commit", "-m", "chore(factory): prepare task candidate");
+      let head = sha.parse(await git(path, "rev-parse", "HEAD"));
+      if (!await ancestor(base, head, path)) {
+        try { await git(path, "-c", "merge.autoStash=false", "merge", "--no-edit", base); }
+        catch (error) { if (await conflicts(path)) return { kind: "conflict" }; throw error; }
+        head = sha.parse(await git(path, "rev-parse", "HEAD"));
+      }
+      if (head === base || !await git(path, "diff", "--name-only", base, head, "--")) throw new Error("No change relative to main.");
+      const candidate = { sha: head, base };
+      await assertCandidate(path, candidate);
+      return { kind: "ready", candidate };
+    },
+    async check(path, candidate) {
+      await assertCandidate(path, candidate);
+      // Fail closed on modified pipeline definitions, even if an old approval exists for the new contents.
+      if (await git(path, "diff", "--name-only", candidate.base, candidate.sha, "--", ".pi/pipeline.yaml", ".github/workflows"))
+        throw new Error("Pipeline or GitHub Actions definition changed.");
+      const raw = await run(process.execPath, ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e", pipelineRunner, config.pipelineModule], path, 1_800_000);
+      const results = z.array(pipelineResult).min(1).parse(JSON.parse(raw));
+      await assertCandidate(path, candidate);
+      if (results.some(result => result.changedDuringRun)) throw new Error("The checkout changed during verification.");
+      const failed = results.filter(result => result.outcome !== "passed");
+      return { ok: !failed.length, detail: failed.map(result => `${result.suite}${result.job ? `/${result.job}` : ""}: ${result.outcome}\n${result.excerpt ?? ""}`).join("\n").slice(-6500) };
+    },
+    async inspect(path, candidate) {
+      if (await fetchBase() !== candidate.base || !await currentCandidate(path, candidate)) return null;
+      const patch = await git(path, "--no-pager", "diff", "--no-ext-diff", "--no-textconv", "--binary", candidate.base, candidate.sha, "--");
+      if (Buffer.byteLength(patch) > 160_000) throw new Error("The full review diff exceeds the Factory limit.");
+      return patch;
+    },
+    async push(path, candidate) {
+      const current = await fetchBase();
+      if (await ancestor(candidate.sha, current, path)) return "accepted";
+      if (current !== candidate.base || !await currentCandidate(path, candidate)) return "moved";
+      if (!await ancestor(candidate.base, candidate.sha, path)) throw new Error("An approved push must fast-forward the verified remote base.");
+      const hooks = await mkdtemp(join(tmpdir(), "factory-push-"));
+      const target = `refs/heads/${config.branch}`;
+      try {
+        // Git supplies the advertised remote SHA to the local hook. Reject even an otherwise
+        // fast-forward push if it would replace a base other than the one the reviewer saw.
+        const hook = [
+          "#!/bin/sh", "IFS=' ' read -r local_ref local_sha remote_ref remote_sha || exit 1",
+          `[ "$local_sha" = '${sha.parse(candidate.sha)}' ] && [ "$remote_sha" = '${sha.parse(candidate.base)}' ] || exit 1`,
+          `[ "$remote_ref" = '${target}' ] || exit 1`,
+          "if IFS=' ' read -r extra; then exit 1; fi", "exit 0",
+        ].join("\n") + "\n";
+        await writeFile(join(hooks, "pre-push"), hook, { mode: 0o700 });
+        await verifyRemote();
+        await run("git", ["-c", `core.hooksPath=${hooks}`, "push", "--", config.remote, `${candidate.sha}:${target}`], path);
+      } catch (error) {
+        const latest = await fetchBase();
+        if (await ancestor(candidate.sha, latest, path)) return "accepted";
+        if (latest !== current) return "moved";
+        throw error;
+      } finally { await rm(hooks, { recursive: true, force: true }); }
+      return "accepted";
+    },
+    async ci(commit) {
+      const json = await run("gh", ["run", "list", "--repo", config.githubRepository, "--branch", config.branch, "--workflow", config.ciWorkflow,
+        "--commit", commit, "--event", "push", "--limit", "20", "--json", "status,conclusion,url,headSha,databaseId"], config.repository);
+      const match = ciResult.parse(JSON.parse(json)).filter(result => result.headSha === commit).sort((a, b) => b.databaseId - a.databaseId)[0];
+      if (!match) return { outcome: "waiting" };
+      const url = new URL(match.url);
+      if (url.origin !== "https://github.com" || !url.pathname.toLowerCase().startsWith(`/${config.githubRepository.toLowerCase()}/actions/runs/`)) throw new Error("Unexpected CI origin or repository.");
+      if (match.status !== "completed") return { outcome: "waiting", url: url.href };
+      if (match.conclusion !== "failure") return { url: url.href, outcome: match.conclusion === "success" ? "green" : "unavailable" };
+      const detail = await run("gh", ["run", "view", String(match.databaseId), "--repo", config.githubRepository, "--log-failed"], config.repository)
+        .then(log => log.slice(-6500), () => "");
+      return { url: url.href, outcome: "red", detail };
+    },
+  };
+  return { ...ports, async inRepository(path: string) {
+    const synced = await gitCommon(path).catch(() => "");
+    if (!synced) return false;
+    return relative(synced, await gitCommon(config.repository)) === "";
+  } };
+}

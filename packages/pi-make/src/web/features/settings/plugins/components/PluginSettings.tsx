@@ -14,6 +14,7 @@ interface PluginSettingsProps {
   error?: string;
   notice?: string;
   desktopSettings?: DesktopPluginSettings;
+  customSettings?: readonly string[];
   settingsBusy?: boolean;
   settingsError?: string;
   onConfigure?(id: string): void;
@@ -24,7 +25,7 @@ interface PluginSettingsProps {
 const labels = { disabled: "Disabled", starting: "Starting", stopping: "Stopping", failed: "Failed", active: "Active" };
 
 /** Values and callbacks only; confirmation is local presentation state. */
-export function PluginSettings({ plugins, connected, busy, scanning, rebuilding, error, notice, desktopSettings, settingsBusy, settingsError, onConfigure, onEnable, onRestart, onRescan }: PluginSettingsProps) {
+export function PluginSettings({ plugins, connected, busy, scanning, rebuilding, error, notice, desktopSettings, customSettings, settingsBusy, settingsError, onConfigure, onEnable, onRestart, onRescan }: PluginSettingsProps) {
   const [confirmation, setConfirmation] = useState<{ id: string; restart: boolean } | null>(null);
   const target = plugins.find(plugin => plugin.id === confirmation?.id);
   const buildTarget = plugins.find(plugin => plugin.id === rebuilding);
@@ -64,7 +65,7 @@ export function PluginSettings({ plugins, connected, busy, scanning, rebuilding,
                 {settings === "external" && <Text id={`settings-owner-${plugin.id}`} size="xs" c="dimmed" mt={5}>Settings are managed by the server’s original launcher.</Text>}
               </div>
               <Group gap={6} wrap="nowrap">
-                {settings && onConfigure && <ActionIcon size="sm" variant="subtle" color="gray" aria-label={`Configure ${plugin.name}`}
+                {(settings || customSettings?.includes(plugin.id)) && onConfigure && <ActionIcon size="sm" variant="subtle" color="gray" aria-label={`Configure ${plugin.name}`}
                   disabled={settings === "external" || settingsBusy || busy || !connected}
                   aria-describedby={settings === "external" ? `settings-owner-${plugin.id}` : undefined}
                   onClick={() => onConfigure(plugin.id)}><IconSettings size={16}/></ActionIcon>}

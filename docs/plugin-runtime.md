@@ -75,6 +75,9 @@ sequenceDiagram
 
 - Managed host modules can return `sessionTools` from `createPlugin`. The [Server bridge](../packages/pi-server/src/plugins/session-tools.ts) passes Pi's native `registerTool`, `registerCommand` and `on` methods when the default Pi runtime loads or reloads its resources. Register tools and commands during that callback and use unique names. Tools that interact with a browser view can define an allowlisted plugin RPC; [Files](../plugins/file-viewer/README.md#agent-access) is one example.
 - The [activation-scoped session services](../packages/pi-sdk-typescript/src/plugins/plugin.ts) let tools queue relocation after the source work settles, start a fresh session with a kickoff, or look up a native session's live public incarnation ID. Plugins own target validation and confirmation; use the activation signal to abandon delayed work.
+- Host activations can consume explicitly required contracts without exposing them over WebSocket. The Factory consumes Kaneo's private mapped-repository contract, which never hands out credentials. Disabling an activation invalidates its consumer handles.
+- Browser plugins can contribute a form to their own row in Settings → Plugins. The shell opens that form under the owning plugin's provider; this does not change native secret settings.
+- Trusted host plugins can also open saved server-local sessions and await a host-originated turn via generic server services. The transport publishes the runtime's live ID before UI navigation. Software Factory pairs the settled turn with a structured tool result rather than treating settlement as completed work.
 - Disable or host-plugin reload revokes old tool and command calls and pending session actions that have not started. Existing tool and command names refresh on session reload without interrupting an active turn. Running sessions and applied changes are not undone.
 
 ## Integration details

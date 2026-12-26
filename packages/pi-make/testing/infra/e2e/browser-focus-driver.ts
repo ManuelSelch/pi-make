@@ -63,12 +63,12 @@ export class BrowserFocusDriver {
 
   async openQuickOpen(): Promise<void> {
     await this.page.keyboard.press("ControlOrMeta+o");
-    await expect(this.page.getByRole("textbox", { name: "Search folders, worktrees, sessions and actions" })).toBeFocused();
+    await expect(this.page.getByRole("textbox", { name: "Search folders, worktrees, sessions, actions and skills" })).toBeFocused();
   }
 
   async dismissQuickOpen(): Promise<void> {
     await this.page.keyboard.press("Escape");
-    await expect(this.page.getByRole("textbox", { name: "Search folders, worktrees, sessions and actions" })).toHaveCount(0);
+    await expect(this.page.getByRole("textbox", { name: "Search folders, worktrees, sessions, actions and skills" })).toHaveCount(0);
   }
 
   async dismissDialog(name: string, via: "Escape" | "Cancel" | "Close" | "Keep open" = "Escape"): Promise<void> {

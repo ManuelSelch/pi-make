@@ -1,4 +1,5 @@
 import type { Server } from "node:http";
+import { PROTOCOL_VERSION } from "@manuelselch/pi-sdk/protocol";
 
 /** Identify this exact child incarnation before lifecycle code signals it. */
 export function installInstanceRoute(server: Server): void {
@@ -9,7 +10,7 @@ export function installInstanceRoute(server: Server): void {
   server.on("request", (request, response) => {
     if (request.method === "GET" && request.url?.split("?")[0] === "/api/pi-chat/instance") {
       response.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      response.end(JSON.stringify({ id: id ?? null, pid }));
+      response.end(JSON.stringify({ id: id ?? null, pid, protocol: PROTOCOL_VERSION }));
       return;
     }
     for (const handler of handlers) handler.call(server, request, response);

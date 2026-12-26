@@ -10,7 +10,7 @@ test("Home Enter does not create a chat; an explicit session opens a blank trans
 
     await page.locator("body").press("Meta+o");
     const switcher = page.getByRole("dialog", { name: "Quick switcher" });
-    const search = switcher.getByRole("textbox", { name: "Search folders, worktrees, sessions and actions" });
+    const search = switcher.getByRole("textbox", { name: "Search folders, worktrees, sessions, actions and skills" });
     await expect(search).toBeFocused();
     await search.press("Enter");
     await expect(switcher).toBeVisible();
@@ -69,7 +69,7 @@ test("shares session actions between composer and quickswitcher", async ({ page 
     await app.home.shouldBeVisible();
     await expect(switcher).toBeHidden();
     await page.locator("body").press("Meta+o");
-    await expect(switcher.getByRole("textbox", { name: "Search folders, worktrees, sessions and actions" })).toBeFocused();
+    await expect(switcher.getByRole("textbox", { name: "Search folders, worktrees, sessions, actions and skills" })).toBeFocused();
     await switcher.getByRole("button", { name: "/ Actions", exact: true }).click();
     await expect(switcher.getByRole("option", { name: /Action: Close Session/ })).toHaveCount(0);
     await expect(switcher.getByRole("option", { name: /Action: Archive Session/ })).toHaveCount(0);
@@ -108,19 +108,19 @@ test("shows keyboard selection and compact mockup scope controls", async ({ page
   const app = await PiChatBrowserDriver.start(page, {});
   try {
     await page.locator("body").press("Meta+o");
-    const input = page.getByRole("textbox", { name: "Search folders, worktrees, sessions and actions" });
+    const input = page.getByRole("textbox", { name: "Search folders, worktrees, sessions, actions and skills" });
     await expect(input).toBeFocused();
     const actions = page.getByRole("button", { name: "/ Actions", exact: true });
     await expect(actions).toHaveCSS("font-size", "12px");
     await expect(actions).toHaveCSS("padding", "4px 6px");
-    for (const [label, prefix] of [["# Folders", "#"], ["% Worktrees", "%"], ["@ Sessions", "@"], ["/ Actions", "/"], ["All", ""]] as const) {
+    for (const [label, prefix] of [["# Folders", "#"], ["% Worktrees", "%"], ["@ Sessions", "@"], ["/ Actions", "/"], ["Skills", "/skill:"], ["All", ""]] as const) {
       await input.press("Tab");
       await expect(input).toBeFocused();
       await expect(input).toHaveValue(prefix);
       await expect(page.getByRole("button", { name: label, exact: true })).toHaveAttribute("aria-pressed", "true");
     }
     await input.press("Shift+Tab");
-    await expect(input).toHaveValue("/");
+    await expect(input).toHaveValue("/skill:");
     await expect(input).toBeFocused();
     await page.getByRole("button", { name: "# Folders", exact: true }).click();
     const projectRow = page.getByRole("option").first();
@@ -159,7 +159,7 @@ test("shows keyboard selection and compact mockup scope controls", async ({ page
     await expect(rows.nth(0)).toHaveAttribute("aria-selected", "true");
     await expect(rows.nth(1)).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await input.press("Escape");
-    await expect(page.getByRole("listbox", { name: "Folders, worktrees, sessions and actions" })).not.toBeVisible();
+    await expect(page.getByRole("listbox", { name: "Folders, worktrees, sessions, actions and skills" })).not.toBeVisible();
   } finally {
     await app.dispose();
   }

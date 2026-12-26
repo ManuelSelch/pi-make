@@ -4,7 +4,14 @@ import WebKit
 @MainActor final class WorkspaceWindow: NSObject, WKNavigationDelegate, WKUIDelegate {
     let window: NSWindow
     private let origin: URL
+    private let pageAccess: WorkspacePageAccess
     private let web: WKWebView
+    private let frontendBar = WorktreeFrontendBar()
+    private(set) var frontend: WorktreeFrontend?
+    private(set) var frontendDisconnected = false
+    private(set) var lastFrontendSession: String?
+    var retryFrontend: (() -> Void)?
+    var frontendPickerOpen = false
     private let stack = NSStackView()
     private let banner = NSStackView()
     private let stopped = NSView()
@@ -13,25 +20,27 @@ import WebKit
     private var alertLog: (() -> Void)?
 
     private var editingPlugin = false
-    var hasSheet: Bool { editingPlugin || window.attachedSheet != nil }
+    var hasSheet: Bool { editingPlugin || frontendPickerOpen || window.attachedSheet != nil }
 
     init(origin: URL, runtime: Runtime) {
         self.origin = origin
+        let pageAccess = WorkspacePageAccess(origin)
+        self.pageAccess = pageAccess
         let config = WKWebViewConfiguration()
-        config.userContentController.addScriptMessageHandler(DiagnosticsBridge(origin: origin, read: { await runtime.diagnostics() }),
+        config.userContentController.addScriptMessageHandler(DiagnosticsBridge(origin: pageAccess.origin, read: { await runtime.diagnostics() }),
                                                              contentWorld: .page, name: "piChatDiagnostics")
         web = WKWebView(frame: .zero, configuration: config)
         window = WorkspaceNativeWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 760),
                                        styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init()
-        web.configuration.userContentController.addScriptMessageHandler(FolderPickerBridge(origin: origin,
+        web.configuration.userContentController.addScriptMessageHandler(FolderPickerBridge(origin: pageAccess.origin,
             managedServerID: { await runtime.managedServerID() },
             isBusy: { [weak self] in self?.hasSheet != false || runtime.lifecycleBusy },
             choose: { [weak self] initialPath in
                 guard let self else { return nil }
                 return await FolderPickerBridge.chooseFolder(in: self.window, initialPath: initialPath)
             }), contentWorld: .page, name: "piChatFolderPicker")
-        web.configuration.userContentController.addScriptMessageHandler(PluginSettingsBridge(origin: origin,
+        web.configuration.userContentController.addScriptMessageHandler(PluginSettingsBridge(origin: pageAccess.origin,
             status: { try await runtime.settingsStatus() },
             edit: { [weak self] id in
                 guard let self, !self.hasSheet, !runtime.lifecycleBusy, try await runtime.connection() == .managed,
@@ -73,6 +82,8 @@ import WebKit
         banner.edgeInsets = NSEdgeInsets(top: 7, left: 12, bottom: 7, right: 12)
         banner.addArrangedSubview(message)
         banner.isHidden = true
+        frontendBar.onRetry = { [weak self] in self?.retryFrontend?() }
+        stack.addArrangedSubview(frontendBar.view)
         stack.addArrangedSubview(web)
         let stopContent = NSStackView(views: [NSTextField(labelWithString: "Server stopped"),
             NSButton(title: "Start Server", target: self, action: #selector(startFromWindow))])
@@ -94,14 +105,37 @@ import WebKit
         NSApp.activate()
     }
 
-    func open(resuming path: String? = nil) {
+    func open(resuming path: String? = nil, frontend: WorktreeFrontend? = nil) {
+        setFrontend(frontend)
+        lastFrontendSession = frontend == nil ? nil : path
         installScripts(resuming: path)
         stopped.isHidden = true
         web.isHidden = false
-        web.load(URLRequest(url: origin, cachePolicy: .reloadIgnoringLocalCacheData))
+        web.load(URLRequest(url: frontend?.origin ?? origin, cachePolicy: .reloadIgnoringLocalCacheData))
+    }
+
+    private func setFrontend(_ frontend: WorktreeFrontend?) {
+        self.frontend = frontend
+        frontendDisconnected = false
+        pageAccess.origin = frontend?.origin ?? origin
+        frontendBar.update(frontend, disconnected: false)
+    }
+
+    func disconnectFrontend(_ expected: WorktreeFrontend) {
+        guard frontend == expected else { return }
+        frontendDisconnected = true
+        pageAccess.origin = nil
+        frontendBar.update(expected, disconnected: true)
+    }
+
+    func frontendResumePath() async -> String? {
+        let expected = frontend
+        if let result = await currentPageSession(), frontend == expected { lastFrontendSession = result.path }
+        return lastFrontendSession
     }
 
     func showStopped(start: @escaping () -> Void) {
+        setFrontend(nil)
         startServer = start
         web.isHidden = true
         stopped.isHidden = false
@@ -170,10 +204,19 @@ import WebKit
     }
 
     func session() async -> (path: String?, busy: Bool) {
+        await currentPageSession() ?? (frontend == nil ? nil : lastFrontendSession, true)
+    }
+
+    private func currentPageSession() async -> (path: String?, busy: Bool)? {
         guard let url = web.url, isLocal(url),
               let result = try? await web.evaluateJavaScript("window.__piChatDesktopSession ?? null") as? [String: Any]
-        else { return (nil, true) }
+        else { return nil }
         return (result["path"] as? String, result["busy"] as? Bool ?? true)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        guard let frontend, (error as? URLError)?.code != .cancelled else { return }
+        disconnectFrontend(frontend)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
@@ -192,22 +235,28 @@ import WebKit
     }
 
     private func isLocal(_ url: URL) -> Bool {
-        url.scheme == origin.scheme && url.host == origin.host && url.port == origin.port && url.user == nil
+        guard let allowed = pageAccess.origin else { return false }
+        return url.scheme == allowed.scheme && url.host == allowed.host && url.port == allowed.port && url.user == nil && url.password == nil
     }
 }
 
+@MainActor private final class WorkspacePageAccess {
+    var origin: URL?
+    init(_ origin: URL) { self.origin = origin }
+}
+
 @MainActor private final class DiagnosticsBridge: NSObject, WKScriptMessageHandlerWithReply {
-    let origin: URL
+    let origin: @MainActor () -> URL?
     let read: @MainActor () async -> [String: String]
 
-    init(origin: URL, read: @escaping @MainActor () async -> [String: String]) {
+    init(origin: @escaping @MainActor @autoclosure () -> URL?, read: @escaping @MainActor () async -> [String: String]) {
         self.origin = origin
         self.read = read
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
         let sender = message.frameInfo.securityOrigin
-        guard message.frameInfo.isMainFrame, sender.protocol == origin.scheme,
+        guard let origin = origin(), message.frameInfo.isMainFrame, sender.protocol == origin.scheme,
               sender.host == origin.host, sender.port == origin.port else {
             return (nil, "Server logs are available only in the local workspace.")
         }

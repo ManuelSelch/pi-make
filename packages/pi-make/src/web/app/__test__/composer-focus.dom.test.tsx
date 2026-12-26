@@ -265,7 +265,7 @@ describe("composer focus across real app overlays", () => {
     screen.getByRole("button", { name: "Settings" }).focus();
     fireEvent.keyDown(document.activeElement!, { key: "o", code: "KeyO", metaKey: true, bubbles: true });
     await finishTransitions();
-    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Search folders, worktrees, sessions and actions" }));
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Search folders, worktrees, sessions, actions and skills" }));
     escape();
     await finishTransitions();
     expect(document.activeElement).toBe(composer());

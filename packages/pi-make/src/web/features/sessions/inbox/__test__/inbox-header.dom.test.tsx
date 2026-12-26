@@ -20,13 +20,16 @@ function renderHeader(status: Tab["status"], saved = true, branch: string | unde
   return props;
 }
 
-it("keeps direct actions and the side-panel toggle last without New session or an overflow menu", () => {
+it("places Close beside the session title and keeps the side-panel toggle last", () => {
   renderHeader("idle");
 
   const buttons = screen.getAllByRole("button");
   expect(buttons.map(button => button.getAttribute("aria-label"))).toEqual([
-    "Sessions", "Move current session to Later", "Archive current session", "Close current session view", "Toggle side panel",
+    "Sessions", "Close current session view", "Move current session to Later", "Archive current session", "Toggle side panel",
   ]);
+  const title = screen.getByText("Conversation", { exact: true });
+  expect(title.previousElementSibling?.contains(screen.getByRole("img", { name: "Ready" }))).toBe(true);
+  expect(title.nextElementSibling).toBe(buttons[1]);
   expect(buttons.at(-1)?.nextElementSibling).toBeNull();
 });
 

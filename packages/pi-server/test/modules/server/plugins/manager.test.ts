@@ -58,6 +58,20 @@ test("validates dependency graph before setup and blocks stopping active provide
   await manager.disable("consumer"); await manager.disable("provider"); await manager.dispose();
 });
 
+test("a private dependency is callable only from a declaring activation and revokes on disable", async () => {
+  let call!: (value: string) => Promise<string>;
+  const consumer = definePlugin({ id: "consumer", requires: [contract], host: () => ({ setup(ctx) {
+    call = ctx.consume(contract).call;
+  } }) });
+  const unrelated = host(ctx => { expect(() => ctx.consume(contract)).toThrow("not declared"); }, "unrelated");
+  const manager = createPluginManager([consumer, unrelated, host(ctx => ctx.provide(contract, { call: value => value }))]);
+  await manager.start();
+  await expect(call("private")).resolves.toBe("private");
+  await manager.disable("consumer");
+  await expect(call("stale")).rejects.toThrow("unavailable");
+  await manager.dispose();
+});
+
 test("does not override explicitly disabled dependencies or mutate on persistence failure", async () => {
   const setup = vi.fn(); const persist = vi.fn(async () => { throw new Error("disk full"); });
   const consumer = definePlugin({ id: "consumer", requires: [contract], host: () => ({ setup }) });

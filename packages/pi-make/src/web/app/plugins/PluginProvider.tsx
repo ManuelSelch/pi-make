@@ -297,6 +297,13 @@ export function PluginWidgetLinkBridge({ definition, context, render }: { defini
   return slot ? <BridgeOutlet bridge={slot.activation.bridge} render={content} /> : null;
 }
 function PluginRender({ activation, render }: { activation: Activation; render: () => ReactNode }) { return <BridgeOutlet bridge={activation.bridge} render={render} />; }
+export function usePluginSettingsForms() {
+  return usePlugins().available.flatMap(({ activation }) => {
+    const Form = activation.plugin.ui.Settings;
+    return Form ? [{ id: activation.plugin.id, render: (onClose: () => void) =>
+      <PluginRender activation={activation} render={() => <Form onClose={onClose} />} /> }] : [];
+  });
+}
 export function PluginOverlayOutlet() {
   return <>{usePlugins().available.map(({ activation }) => {
     const Overlay = activation.plugin.ui.Overlay;

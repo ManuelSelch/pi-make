@@ -45,13 +45,16 @@ it("replaces the default title fragment with a contributed header context", () =
   expect(screen.queryByText("Conversation", { exact: true })).toBeNull();
 });
 
-it("appends contributed header actions to the existing action group", () => {
+it("keeps Close beside the contributed context and appends contributed actions after Archive", () => {
   renderHeader(contributions);
 
   const labels = screen.getAllByRole("button").map(button => button.getAttribute("aria-label"));
   expect(labels).toEqual([
-    "Sessions", "Move current session to Later", "Archive current session", "Close current session view", "New in worktree", "Toggle side panel",
+    "Sessions", "Close current session view", "Move current session to Later", "Archive current session", "New in worktree", "Toggle side panel",
   ]);
+  const context = screen.getByText("feature/context", { exact: true });
+  const close = screen.getByRole("button", { name: "Close current session view" });
+  expect(close.parentElement?.contains(context)).toBe(true);
 });
 
 it("falls back to the default title fragment without a header context contribution", () => {

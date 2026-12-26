@@ -1,0 +1,37 @@
+import { execFileSync } from "node:child_process";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, vi } from "vitest";
+import { createFactoryConnection } from "../factory-connection.js";
+
+test("reuses the Home mapping and returns member IDs, not credentials", async () => {
+  const repository = await mkdtemp(join(tmpdir(), "factory-kaneo-"));
+  try {
+    execFileSync("git", ["init", "-q", repository]);
+    const gitDir = await realpath(join(repository, ".git"));
+    const storageFile = join(repository, "mapping.json");
+    await writeFile(storageFile, JSON.stringify({ [JSON.stringify(["https://example.test/api", gitDir])]: { workspaceId: "w", projectId: "p" } }));
+    const responses: Record<string, unknown> = {
+      "/api/project/p": { id: "p", name: "Test", workspaceId: "w", slug: "test" },
+      "/api/user/me": { id: "review", name: "Reviewer" },
+      "/api/workspace/w/members": [{ id: "review", name: "Reviewer" }, { id: "tsf", name: "Factory" }],
+      "/api/task/tasks/p": { data: { columns: [["to-do", "Todo"], ["in-progress", "In progress"], ["in-review", "In review"], ["done", "Done"]]
+        .map(([slug, name]) => ({ id: slug, slug, name, isFinal: slug === "done", tasks: [] })), plannedTasks: [], archivedTasks: [] },
+        pagination: { totalPages: 1, page: 1, relatedPage: 1, relatedTotalPages: 1 } },
+    };
+    const fetch = vi.fn<typeof globalThis.fetch>(async url => {
+      const pathname = new URL(String(url)).pathname;
+      return Response.json(responses[pathname] ?? {});
+    });
+    const connection = createFactoryConnection({ apiUrl: "https://example.test", apiKey: "test-only", storageFile, fetch });
+    const setup = await connection.setup({ projectPath: repository });
+    expect(setup?.accounts).toEqual([{ id: "tsf", name: "Factory" }]);
+    expect(setup?.reviewerId).toBe("review");
+    expect(JSON.stringify(setup)).not.toContain("test-only");
+    await writeFile(storageFile, "{}");
+    const count = fetch.mock.calls.length;
+    await expect(connection.queue({ scope: setup!.scope, status: "to-do", assignee: "tsf" })).rejects.toThrow("mapping changed");
+    expect(fetch).toHaveBeenCalledTimes(count);
+  } finally { await rm(repository, { recursive: true, force: true }); }
+});

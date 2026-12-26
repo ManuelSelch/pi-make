@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import { createPortal } from "react-dom";
 import type { PluginUIContext } from "@manuelselch/pi-sdk/plugins";
 import { ActionIcon } from "@mantine/core";
-import { IconArrowsMaximize, IconArrowsMinimize, IconFile, IconLayoutSidebarRight } from "@tabler/icons-react";
+import { IconArrowsMaximize, IconFile, IconLayoutColumns, IconLayoutSidebarRight } from "@tabler/icons-react";
 import { usePluginSessionId, usePluginSidePanels } from "./PluginProvider.js";
 import { ToolbarRefreshAction } from "./ToolbarRefreshAction.js";
 import { SidePanelTabs, panelTabId } from "./SidePanelTabs.js";
@@ -99,13 +99,13 @@ export function SidePanelToggle() {
   const resize = useRef<HTMLButtonElement>(null);
   const wasExpanded = useRef(false);
   useLayoutEffect(()=>{
-    if (!panel.keepChat && (panel.expanded || wasExpanded.current)) resize.current?.focus();
+    if (!panel.expanded && !panel.keepChat && wasExpanded.current) resize.current?.focus({ preventScroll: true });
     wasExpanded.current = panel.expanded;
   },[panel.expanded,panel.keepChat]);
-  if (!panel.available) return null;
+  if (!panel.available || panel.expanded) return null;
   return <div role="group" aria-label="Side panel layout" className="flex shrink-0 items-center gap-1 border-l border-(--mantine-color-default-border) pl-3">
-    {panel.opened && <ActionIcon ref={resize} variant="subtle" color="gray" aria-label={panel.expanded ? "Restore split view" : "Expand side panel"} aria-controls="plugin-side-panel" onClick={panel.expanded ? panel.restore : panel.expand}>{panel.expanded ? <IconArrowsMinimize size={18}/> : <IconArrowsMaximize size={18}/>}</ActionIcon>}
-    {!panel.expanded && <ActionIcon variant={panel.opened ? "light" : "subtle"} color="gray" aria-label="Toggle side panel" aria-expanded={panel.opened} aria-controls="plugin-side-panel" onClick={panel.toggle}><IconLayoutSidebarRight size={18}/></ActionIcon>}
+    {panel.opened && <ActionIcon ref={resize} variant="subtle" color="gray" aria-label="Expand side panel" aria-controls="plugin-side-panel" onClick={panel.expand}><IconArrowsMaximize size={18}/></ActionIcon>}
+    <ActionIcon variant={panel.opened ? "light" : "subtle"} color="gray" aria-label="Toggle side panel" aria-expanded={panel.opened} aria-controls="plugin-side-panel" onClick={panel.toggle}><IconLayoutSidebarRight size={18}/></ActionIcon>
   </div>;
 }
 
@@ -114,6 +114,10 @@ const childKey = (panelId: string, tabId: string) => JSON.stringify([panelId,tab
 export function PluginSidePanel({stacked = false}:{stacked?:boolean}) {
   const panel = useSidePanel();
   const {panels,active,select,openedIds,closeTab} = panel;
+  const restore = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (panel.expanded) restore.current?.focus({ preventScroll: true });
+  }, [panel.expanded]);
   const id = useId();
   const [startTarget, setStartTarget] = useState<HTMLDivElement | null>(null);
   const [endTarget, setEndTarget] = useState<HTMLDivElement | null>(null);
@@ -140,7 +144,7 @@ export function PluginSidePanel({stacked = false}:{stacked?:boolean}) {
   });
   const visible = [...fixed,...opened,...panels.filter(item => item.tabOnly)];
   const rootTab = (item: Panel) => ({
-    key: item.id, label: item.label, icon: <item.Icon/>,
+    key: item.id, label: item.label, icon: <item.Icon/>, iconOnly: panel.expanded,
     select: () => { item.tabs?.select(null); select(item.id); },
     close: item.pinned ? undefined : () => closeTab(item.id),
   });
@@ -169,12 +173,16 @@ export function PluginSidePanel({stacked = false}:{stacked?:boolean}) {
     className={`flex shrink-0 items-center gap-0.5 px-1 empty:hidden${single ? " ml-auto pr-3" : ""}`}>
     {Header && <Header key={selected?.id} active renderToolbar={noToolbar} RefreshAction={ToolbarRefreshAction}/>}
   </div>;
+  const restoreControl = panel.expanded && <div className="ml-auto flex shrink-0 items-center border-l border-(--mantine-color-default-border) px-1">
+    <ActionIcon ref={restore} variant="subtle" color="gray" aria-label="Restore split view" aria-controls="plugin-side-panel"
+      data-panel-restore onClick={panel.restore}><IconLayoutColumns size={18}/></ActionIcon>
+  </div>;
   const content = panels.filter(item => kept.includes(item) || panel.opened && item.id === selected?.id);
   return <aside id="plugin-side-panel" hidden={!panel.opened} data-stacked={stacked} data-expanded={panel.expanded} data-single-tab={single} aria-label="Side panel"
     className="pi-side-panel border-l border-(--mantine-color-default-border) bg-(--pi-sidebar-bg) [&[hidden]]:!hidden">
     {panel.opened && (single
-      ? <div className="hidden h-[42px] shrink-0 border-b border-(--mantine-color-default-border) has-[>div:not(:empty)]:flex">{leading}{toolbar}</div>
-      : <SidePanelTabs id={id} tabs={tabs} active={activeKey} launcher={launcher} leading={leading}>{toolbar}</SidePanelTabs>)}
+      ? <div className="hidden h-[42px] shrink-0 border-b border-(--mantine-color-default-border) has-[>div:not(:empty)]:flex">{leading}{toolbar}{restoreControl}</div>
+      : <SidePanelTabs id={id} tabs={tabs} active={activeKey} launcher={launcher} leading={leading}>{toolbar}{restoreControl}</SidePanelTabs>)}
     {content.length > 0 && <div id={`${id}-content`} role={!single && activeKey ? "tabpanel" : undefined} aria-labelledby={!single && activeKey ? panelTabId(id,activeKey) : undefined}
       className="flex min-h-0 flex-1 flex-col">
       {content.map(item => {

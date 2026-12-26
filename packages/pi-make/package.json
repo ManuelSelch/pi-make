@@ -17,6 +17,7 @@
     "dev:catalog": "node ../../scripts/plugin-catalog.mjs --watch",
     "dev:server": "PI_CHAT_DEV=1 PI_CHAT_PORT=8787 tsx watch --exclude '../../plugins/**' --include '../pi-server/dist/**/*.js' --include '../pi-sdk-typescript/dist/**/*.js' src/host/index.ts",
     "dev:web": "PI_CHAT_DEV=1 PI_CHAT_PORT=8787 PI_CHAT_WEB_PORT=5174 vite",
+    "dev:worktree": "PI_CHAT_DESKTOP_FRONTEND=${PI_CHAT_DESKTOP_FRONTEND:-discover} PI_CHAT_WEB_PORT=${PI_CHAT_WEB_PORT:-5174} vite",
     "build:harness": "node scripts/compile-test-harness.mjs",
     "build": "npm --prefix ../.. run build",
     "build:app": "npm run verify:dependencies && tsc --noEmit && npm run build:host && vite build",
@@ -83,6 +84,7 @@
     "@manuelselch/pi-plugin-follow-up-review": "0.1.0",
     "@manuelselch/pi-plugin-worktrees": "0.1.0",
     "@manuelselch/pi-plugin-kaneo": "0.1.0",
+    "@manuelselch/pi-plugin-software-factory": "0.1.0",
     "@manuelselch/pi-plugin-saved-servers": "0.1.0"
   },
   "devDependencies": {

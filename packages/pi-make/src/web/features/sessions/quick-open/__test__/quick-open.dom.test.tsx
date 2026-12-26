@@ -98,8 +98,8 @@ it("keeps Tab on categories and uses Enter for the branch argument", async () =>
   fireEvent.keyDown(input, { key: "Enter" });
   expect(input.value).toBe("/worktree ");
   fireEvent.keyDown(input, { key: "Tab" });
-  expect(screen.getByRole("button", { name: "All" }).getAttribute("aria-pressed")).toBe("true");
-  expect(input.value).toBe("worktree");
+  expect(screen.getByRole("button", { name: "Skills" }).getAttribute("aria-pressed")).toBe("true");
+  expect(input.value).toBe("/skill:worktree");
   expect(submit).not.toHaveBeenCalled();
   fireEvent.change(input, { target: { value: "/worktree feat/launcher" } });
   fireEvent.keyDown(input, { key: "Enter" });
@@ -207,6 +207,41 @@ it("runs a Pi command with no argument on the first Enter", () => {
 
   expect(runPiCommand).toHaveBeenCalledWith("/compact", "source");
   expect(close).toHaveBeenCalledOnce();
+});
+
+it("separates Skills from Actions, finds them in All and runs the canonical command", () => {
+  const runPiCommand = vi.fn();
+  render(<MantineProvider><QuickOpen opened catalogue={{ projects: [] }} tabs={[]} sessionId="source"
+    piCommands={[
+      { name: "compact", source: "native" },
+      { name: "skill:code-reviewer", source: "skill", description: "Review code" },
+    ]} runPiCommand={runPiCommand} onClose={vi.fn()} onOpenSession={vi.fn()} onFocusSession={vi.fn()}
+    onOpenProject={vi.fn()} onNewSession={vi.fn()} /></MantineProvider>);
+  const input = screen.getByRole<HTMLInputElement>("textbox");
+  expect(screen.queryByRole("option")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "/ Actions" }));
+  expect(screen.getByRole("option", { name: "Action: compact" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: /code-reviewer/ })).toBeNull();
+  fireEvent.change(input, { target: { value: "/review" } });
+  expect(screen.queryByRole("option", { name: /code-reviewer/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Skills" }));
+  expect(input.value).toBe("/skill:");
+  expect(screen.getByRole("option", { name: "Skill: code-reviewer" })).toBeTruthy();
+  expect(screen.queryByRole("option", { name: "Action: compact" })).toBeNull();
+  fireEvent.change(input, { target: { value: "/skill:rev" } });
+  fireEvent.keyDown(input, { key: "Tab" });
+  expect(input.value).toBe("rev");
+  fireEvent.click(screen.getByRole("option", { name: "Skill: code-reviewer" }));
+  expect(runPiCommand).toHaveBeenCalledExactlyOnceWith("/skill:code-reviewer", "source");
+});
+
+it("runs a directly typed skill command with its arguments", () => {
+  const runPiCommand = vi.fn();
+  render(<MantineProvider><QuickOpen opened initialQuery="/skill:code-reviewer current diff" catalogue={{ projects: [] }} tabs={[]} sessionId="source"
+    piCommands={[{ name: "skill:code-reviewer", source: "skill" }]} runPiCommand={runPiCommand}
+    onClose={vi.fn()} onOpenSession={vi.fn()} onFocusSession={vi.fn()} onOpenProject={vi.fn()} onNewSession={vi.fn()} /></MantineProvider>);
+  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+  expect(runPiCommand).toHaveBeenCalledExactlyOnceWith("/skill:code-reviewer current diff", "source");
 });
 
 const catalogue: ProjectCatalogue = { projects: [
@@ -411,11 +446,11 @@ it("clamps selection when the catalogue changes without a query edit", () => {
   expect(handlers.onOpenProject).toHaveBeenCalledWith("/feature");
 });
 
-it("cycles scopes with Tab and wraps Actions back to All even without results", () => {
+it("cycles scopes with Tab and wraps Skills back to All even without results", () => {
   setup({ projects: [] });
   const input = screen.getByRole("textbox") as HTMLInputElement;
   input.focus();
-  for (const [label, prefix] of [["# Folders", "#"], ["% Worktrees", "%"], ["@ Sessions", "@"], ["/ Actions", "/"], ["All", ""]]) {
+  for (const [label, prefix] of [["# Folders", "#"], ["% Worktrees", "%"], ["@ Sessions", "@"], ["/ Actions", "/"], ["Skills", "/skill:"], ["All", ""]]) {
     fireEvent.keyDown(input, { key: "Tab" });
     expect(input.value).toBe(prefix);
     expect(document.activeElement).toBe(input);
@@ -427,7 +462,7 @@ it("preserves search text while cycling forward and backward and resets result s
   const input = screen.getByRole("textbox") as HTMLInputElement;
   fireEvent.change(input, { target: { value: "palette" } });
   fireEvent.keyDown(input, { key: "Tab", shiftKey: true });
-  expect(input.value).toBe("/palette");
+  expect(input.value).toBe("/skill:palette");
   fireEvent.keyDown(input, { key: "Tab" });
   expect(input.value).toBe("palette");
   fireEvent.change(input, { target: { value: "%" } });

@@ -1,0 +1,158 @@
+import { expect, test, vi } from "vitest";
+import { z } from "zod";
+import { createCoordinator, type Ports } from "./coordinator.js";
+import type { Run } from "./state.js";
+
+function fixture() {
+  let status = "todo";
+  let assigneeId = "factory";
+  const runs: Run[] = [];
+  const checked = vi.fn<Ports["check"]>().mockResolvedValue({ ok: true, detail: "" });
+  const push = vi.fn<Ports["push"]>().mockResolvedValue("accepted");
+  const ci = vi.fn<Ports["ci"]>().mockResolvedValue({ outcome: "green" });
+  const inspect = vi.fn<Ports["inspect"]>().mockResolvedValue("-old\n+new");
+  const ports: Ports = {
+    runs, save: async () => {},
+    tracker: {
+      queue: async () => status === "todo" && assigneeId === "factory" ? [{ id: "id", title: "Test", ticket: "T-1" }] : [],
+      lookup: async () => ({ status, assigneeId }), description: async () => "Make an improvement.",
+      move: async (_id, next) => { status = next; }, assign: async (_id, next) => { assigneeId = next; },
+    },
+    checkout: async () => "/work", session: async () => ({ sessionId: "session", sessionPath: "/saved" }),
+    prompt: async () => { await control.report("session", { kind: "ready" }); },
+    integrate: async () => ({ kind: "ready", candidate: { sha: "candidate", base: "base" } }),
+    check: checked, inspect, push, ci, describe: () => ({ branch: "main", target: "origin/main", todo: "todo", progress: "doing", review: "review", done: "done", factory: "factory", reviewer: "human", retries: 1, ciTimeoutMs: 1000 }),
+  };
+  let control = createCoordinator(ports);
+  return {
+    get control() { return control; }, restart() { control = createCoordinator(ports); },
+    ports, checked, ci, inspect, push, runs, status: () => status, assignee: () => assigneeId, setStatus: (value: string) => { status = value; },
+    async tick(count = 1) { for (let i = 0; i < count; i++) await control.tick(); },
+    async approve() {
+      const review = await control.review("id");
+      expect(review).toMatchObject({ sha: "candidate", base: "base", target: "origin/main" });
+      expect(await control.decide("id", review!.revision)).toBe(true);
+      return review!.revision;
+    },
+  };
+}
+
+test("repairs locally then waits across a restart for approval before any push", async () => {
+  const f = fixture();
+  f.checked.mockResolvedValueOnce({ ok: false, detail: "unit failed" });
+  await f.tick(12);
+  expect(f.checked).toHaveBeenCalledTimes(2);
+  expect(f.push).not.toHaveBeenCalled();
+  expect(f.status()).toBe("review");
+  expect(f.assignee()).toBe("human");
+  expect(f.control.board().active[0]).toMatchObject({ issue: "approval", phase: "Approval" });
+  f.restart();
+  await f.tick(3);
+  expect(f.push).not.toHaveBeenCalled();
+  await f.approve();
+  f.restart();
+  await f.tick(5);
+  expect(f.push).toHaveBeenCalledTimes(1);
+  expect(f.ci).toHaveBeenCalledWith("candidate");
+  expect(f.status()).toBe("done");
+});
+
+test("a moved base invalidates the approval and forces fresh checks and approval", async () => {
+  const f = fixture();
+  await f.tick(8);
+  const revision = await f.approve();
+  f.push.mockResolvedValueOnce("moved");
+  await f.tick(9);
+  expect(f.status()).toBe("review");
+  expect(f.checked).toHaveBeenCalledTimes(2);
+  expect(await f.control.decide("id", revision)).toBe(false);
+  expect(f.ci).not.toHaveBeenCalled();
+  await f.approve();
+  await f.tick(5);
+  expect(f.status()).toBe("done");
+});
+
+test("a moved base while reviewing cannot be approved and returns to merge", async () => {
+  const f = fixture();
+  await f.tick(8);
+  const review = await f.control.review("id");
+  f.inspect.mockResolvedValueOnce(null);
+  expect(await f.control.decide("id", review!.revision)).toBe(false);
+  await f.tick(8);
+  expect(f.checked).toHaveBeenCalledTimes(2);
+  expect(f.push).not.toHaveBeenCalled();
+  expect((await f.control.review("id"))?.revision).not.toBe(review?.revision);
+});
+
+test("moving the Kaneo card cannot authorize a push", async () => {
+  const f = fixture();
+  await f.tick(8);
+  const review = await f.control.review("id");
+  f.setStatus("doing");
+  expect(await f.control.decide("id", review!.revision)).toBe(false);
+  await f.tick(8);
+  expect(f.push).not.toHaveBeenCalled();
+  expect(f.control.board().active[0]?.issue).toBe("review");
+});
+
+test("feedback reopens the existing session and requires another approval", async () => {
+  const f = fixture();
+  await f.tick(8);
+  const review = await f.control.review("id");
+  const prompt = vi.fn(f.ports.prompt);
+  f.ports.prompt = prompt;
+  expect(await f.control.decide("id", review!.revision, "Check project boundaries.")).toBe(true);
+  await f.tick(8);
+  expect(prompt).toHaveBeenCalledWith("session", expect.stringContaining("Check project boundaries."));
+  expect(f.checked).toHaveBeenCalledTimes(2);
+  expect(f.push).not.toHaveBeenCalled();
+});
+
+test("red main CI repairs but cannot push a second time without fresh approval", async () => {
+  const f = fixture();
+  f.ci.mockResolvedValueOnce({ outcome: "red", url: "https://github.com/test/repo/actions/runs/10", detail: "browser suite failed" });
+  const requests: string[] = [];
+  f.ports.prompt = async (_id, message) => { requests.push(message); await f.control.report("session", { kind: "ready" }); };
+  f.ports.prepareCiRepair = vi.fn(async () => {});
+  await f.tick(8);
+  const old = await f.approve();
+  await f.tick(12);
+  expect(f.status()).toBe("review");
+  expect(f.ports.prepareCiRepair).toHaveBeenCalledWith("/work");
+  expect(requests[1]).toContain("browser suite failed");
+  expect(f.push).toHaveBeenCalledTimes(1);
+  expect(await f.control.decide("id", old)).toBe(false);
+  await f.approve();
+  await f.tick(5);
+  expect(f.status()).toBe("done");
+});
+
+test("a failed persisted approval never authorizes a push", async () => {
+  const f = fixture();
+  await f.tick(8);
+  const review = await f.control.review("id");
+  f.ports.save = async () => { if (f.runs[0]?.approval) throw new Error("storage offline"); };
+  await expect(f.control.decide("id", review!.revision)).rejects.toThrow("storage offline");
+  await f.tick(12);
+  expect(f.push).not.toHaveBeenCalled();
+  expect(f.control.board().status).toBe("unavailable");
+});
+
+test("questions hand off and resume, without exposing question text or approving a push", async () => {
+  const f = fixture();
+  let asked = false;
+  f.ports.prompt = async () => {
+    if (!asked) { asked = true; await f.control.report("session", { kind: "question", detail: "Which behavior?" }); }
+    else await f.control.report("session", { kind: "ready" });
+  };
+  await f.tick(3);
+  expect(f.status()).toBe("review");
+  expect(f.assignee()).toBe("human");
+  expect(f.control.board().active[0]?.issue).toBe("question");
+  expect(z.json().safeParse(f.control.board()).success).toBe(true);
+  expect(JSON.stringify(f.control.board())).not.toContain("Which behavior?");
+  expect(await f.control.answer("session", "Per project")).toBe(true);
+  await f.tick(9);
+  expect(f.control.board().active[0]?.issue).toBe("approval");
+  expect(f.push).not.toHaveBeenCalled();
+});
