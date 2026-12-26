@@ -34,7 +34,7 @@ it("withdraws a move even while its confirmation is open", async () => {
   await driver.shouldStayInPlanningSession();
 });
 
-it("suppresses the deprecated extension and refreshes managed commands and tools on session reload", async () => {
+it("revokes stale tools and refreshes managed commands and tools on session reload", async () => {
   driver.shouldOfferWorktreeTools(true);
 
   await driver.setWorktreesEnabled(false);

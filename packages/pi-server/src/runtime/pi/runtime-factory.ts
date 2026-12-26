@@ -11,24 +11,19 @@ import {
   type CreateAgentSessionRuntimeFactory,
   type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
-import { disableDeprecatedWorktreeExtension } from "./deprecated-extensions.js";
 import { resolveModelOverride } from "./models.js";
 
-export interface PiRuntimeOptions {
-  sessionExtension?: ExtensionFactory;
-  managedWorktrees?: boolean;
-}
-
-/** Keep service construction and model resolution outside the lifecycle-owning adapter. */
-export async function createPiRuntime(cwd: string, sessionManager: SessionManager, options: PiRuntimeOptions = {}): Promise<AgentSessionRuntime> {
-  const { sessionExtension, managedWorktrees } = options;
+/**
+ * Creates the SDK runtime while keeping service construction and model
+ * override resolution outside the lifecycle-owning adapter.
+ */
+export async function createPiRuntime(cwd: string, sessionManager: SessionManager, sessionExtension?: ExtensionFactory): Promise<AgentSessionRuntime> {
   const agentDir = getAgentDir();
   const createRuntime: CreateAgentSessionRuntimeFactory = async ({ cwd: targetCwd, sessionManager: manager, sessionStartEvent }) => {
     const services = await createAgentSessionServices({
       cwd: targetCwd,
       agentDir,
       resourceLoaderOptions: {
-        ...(managedWorktrees ? { extensionsOverride: disableDeprecatedWorktreeExtension } : {}),
         extensionFactories: [createCodemodeExtension(), createToolSearchExtension(), createMcpExtension(), ...(sessionExtension ? [sessionExtension] : [])],
       },
     });

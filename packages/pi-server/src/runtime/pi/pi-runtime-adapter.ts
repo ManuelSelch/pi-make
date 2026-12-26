@@ -4,6 +4,7 @@ import {
   SessionManager,
   type AgentSessionRuntime,
   type ExtensionUIContext,
+  type ExtensionFactory,
 } from "@earendil-works/pi-coding-agent";
 import { resolveHeadlessTheme, type HeadlessTheme } from "./infra/headless-theme.js";
 import { parseBashInput } from "./bash-input.js";
@@ -18,7 +19,7 @@ import { MessageIdentity, mergeEntriesById, toChatMessages } from "./message-map
 import { createSessionEventHandler } from "./event-mapping.js";
 import { projectFooter, projectSnapshot } from "./snapshot.js";
 import { availableModels, offeredModels } from "./models.js";
-import { createPiRuntime, type PiRuntimeOptions } from "./runtime-factory.js";
+import { createPiRuntime } from "./runtime-factory.js";
 import { handleNativeCommand, NATIVE_COMMANDS } from "./native-commands.js";
 import { bindExtensionCommandContext, bindWebUiContext, extensionCommandContextActions } from "./extension-bindings.js";
 
@@ -155,21 +156,21 @@ export class PiRuntimeAdapter implements RuntimeAdapter {
     return new PiRuntimeAdapter(runtime);
   }
 
-  static async create(cwd: string, options?: PiRuntimeOptions): Promise<PiRuntimeAdapter> {
-    return PiRuntimeAdapter.fromSessionManager(cwd, SessionManager.continueRecent(cwd), options);
+  static async create(cwd: string, sessionExtension?: ExtensionFactory): Promise<PiRuntimeAdapter> {
+    return PiRuntimeAdapter.fromSessionManager(cwd, SessionManager.continueRecent(cwd), sessionExtension);
   }
 
-  static async openSession(path: string, options?: PiRuntimeOptions): Promise<PiRuntimeAdapter> {
+  static async openSession(path: string, sessionExtension?: ExtensionFactory): Promise<PiRuntimeAdapter> {
     const sessionManager = SessionManager.open(path);
-    return PiRuntimeAdapter.fromSessionManager(sessionManager.getCwd(), sessionManager, options);
+    return PiRuntimeAdapter.fromSessionManager(sessionManager.getCwd(), sessionManager, sessionExtension);
   }
 
-  static async newSession(cwd: string, options?: PiRuntimeOptions): Promise<PiRuntimeAdapter> {
-    return PiRuntimeAdapter.fromSessionManager(cwd, SessionManager.create(cwd), options);
+  static async newSession(cwd: string, sessionExtension?: ExtensionFactory): Promise<PiRuntimeAdapter> {
+    return PiRuntimeAdapter.fromSessionManager(cwd, SessionManager.create(cwd), sessionExtension);
   }
 
-  private static async fromSessionManager(cwd: string, sessionManager: SessionManager, options?: PiRuntimeOptions): Promise<PiRuntimeAdapter> {
-    const runtime = await createPiRuntime(cwd, sessionManager, options);
+  private static async fromSessionManager(cwd: string, sessionManager: SessionManager, sessionExtension?: ExtensionFactory): Promise<PiRuntimeAdapter> {
+    const runtime = await createPiRuntime(cwd, sessionManager, sessionExtension);
     // session_start can register providers or change defaults: resolve afterwards.
     const adapter = new PiRuntimeAdapter(runtime);
     await adapter.startExtensions();

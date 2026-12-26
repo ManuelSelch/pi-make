@@ -38,14 +38,7 @@ export class WorktreeSessionDriver {
     await writeFile(join(this.source, ".git", "info", "exclude"), ".pi/\n");
     await mkdir(join(this.target, ".pi", "prompts"), { recursive: true });
     await writeFile(join(this.target, ".pi", "prompts", "fixture-review.md"), "Review fixture PR $1 only.\n");
-    const legacy = join(this.root, "legacy-worktree");
-    await mkdir(legacy);
-    await writeFile(join(legacy, "package.json"), JSON.stringify({ name: "@pify/worktree", pi: { extensions: ["./index.js"] } }));
-    await writeFile(join(legacy, "index.js"), `export default pi => {
-      pi.registerCommand("worktree", { description: "Deprecated extension", handler: async () => {} });
-      pi.registerCommand("legacy-worktree-probe", { handler: async () => {} });
-    };`);
-    await writeFile(join(agent, "settings.json"), JSON.stringify({ packages: [legacy], cacheWarming: "off", compaction: { enabled: false } }));
+    await writeFile(join(agent, "settings.json"), JSON.stringify({ cacheWarming: "off", compaction: { enabled: false } }));
     vi.stubEnv("PI_CODING_AGENT_DIR", agent);
     const create = (await vi.importActual<typeof import("@earendil-works/pi-coding-agent")>("@earendil-works/pi-coding-agent")).createAgentSessionFromServices;
     vi.mocked(createAgentSessionFromServices).mockImplementation(async options => {
@@ -113,9 +106,7 @@ export class WorktreeSessionDriver {
     for (const name of ["worktree_list", "worktree_create", "worktree_merge", "worktree_remove", "worktree_move_session", "worktree_start_session"]) {
       expect(names.includes(name), name).toBe(available);
     }
-    const runner = this.sourceRuntime.extensionRunner;
-    expect(Boolean(runner.getCommand("worktree"))).toBe(available);
-    expect(runner.getCommand("legacy-worktree-probe")).toBeUndefined();
+    expect(Boolean(this.sourceRuntime.extensionRunner.getCommand("worktree"))).toBe(available);
   }
 
   async removeWorktree() {
