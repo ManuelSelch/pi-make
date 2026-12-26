@@ -62,7 +62,7 @@ export function FactoryBoard({ board, openSession }: Props) {
       <Stack gap={3}><Title order={2} size="h3">Factory</Title>
         <Group gap={5} c="dimmed"><IconGitBranch size={13} aria-hidden="true"/><Text size="xs">Direct to <code>{board.branch}</code></Text></Group>
       </Stack>
-      {board.status === "ready" && <Text size="xs" c="dimmed" className="rounded-full border border-[var(--mantine-color-default-border)] px-2 py-1">{inFlight.length ? "Worker active" : "Worker idle"}</Text>}
+      {board.status === "ready" && <Text size="xs" c="dimmed" className="rounded-full border border-[var(--mantine-color-default-border)] px-3 py-1.5">{inFlight.length ? "Worker active" : "Worker idle"}</Text>}
     </Group>
     {board.status !== "ready" && <Text size="sm" mb="md" c="dimmed" role="status">{statusText[board.status]}</Text>}
     {(board.status === "ready" || board.active.length > 0) && <Stack gap="lg">
