@@ -1,0 +1,35 @@
+{
+  "label": "Worktree frontend",
+  "revision": "8",
+  "status": "approved",
+  "approvedVariant": "native",
+  "variants": [
+    {
+      "value": "native",
+      "label": "Pi desktop menu"
+    }
+  ],
+  "states": [
+    {
+      "value": "bundled",
+      "label": "Start on bundled UI"
+    },
+    {
+      "value": "live",
+      "label": "Worktree frontend active"
+    },
+    {
+      "value": "offline",
+      "label": "Dev server disconnected"
+    },
+    {
+      "value": "incompatible",
+      "label": "Incompatible frontend"
+    },
+    {
+      "value": "empty",
+      "label": "No frontends discovered"
+    }
+  ],
+  "toggles": []
+}

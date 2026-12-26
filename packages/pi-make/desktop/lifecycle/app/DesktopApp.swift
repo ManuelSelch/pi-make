@@ -3,18 +3,23 @@ import AppKit
 @main @MainActor final class DesktopApp: NSObject, NSApplicationDelegate {
     private let runtime: Runtime
     private let workspace: WorkspaceWindow
+    private let frontends: WorktreeFrontends
+    private var frontendMonitor: Task<Void, Never>?
     private var runningOperation = false
     private var server: ServerConnection = .stopped
     private var serverStatus: NSMenuItem!
     private var powerItem: NSMenuItem!
     private var restartItem: NSMenuItem!
     private var reloadUIItem: NSMenuItem!
+    private var useFrontendItem: NSMenuItem!
+    private var restoreFrontendItem: NSMenuItem!
     private var rebuildItem: NSMenuItem!
     private var settingsItem: NSMenuItem!
 
     init(config: DesktopConfig) {
         let runtime = Runtime(config: config)
         self.runtime = runtime
+        frontends = WorktreeFrontends(backendOrigin: config.origin)
         workspace = WorkspaceWindow(origin: config.origin, runtime: runtime)
     }
 
@@ -52,11 +57,17 @@ import AppKit
         restartItem = piMenu.addItem(withTitle: "Restart Server", action: #selector(restartServer), keyEquivalent: "")
         restartItem.target = self
         piMenu.addItem(.separator())
+        useFrontendItem = piMenu.addItem(withTitle: "Use Worktree Frontend…", action: #selector(useWorktreeFrontend), keyEquivalent: "")
+        useFrontendItem.target = self
+        restoreFrontendItem = piMenu.addItem(withTitle: "Restore Bundled Frontend", action: #selector(restoreBundledFrontend), keyEquivalent: "")
+        restoreFrontendItem.target = self
+        piMenu.addItem(.separator())
         reloadUIItem = piMenu.addItem(withTitle: "Reload UI", action: #selector(reloadUI), keyEquivalent: "")
         reloadUIItem.target = self
         rebuildItem = piMenu.addItem(withTitle: "Rebuild & Restart", action: #selector(rebuild), keyEquivalent: "")
         rebuildItem.target = self
 
+        workspace.retryFrontend = { [weak self] in self?.retryWorktreeFrontend() }
         NSApp.mainMenu = bar
         workspace.show()
         launch()
@@ -98,6 +109,10 @@ import AppKit
         reloadUIItem.isHidden = server == .external
         rebuildItem.isEnabled = !busy && server == .managed
         rebuildItem.isHidden = server == .external
+        useFrontendItem.isEnabled = !busy && server == .managed
+        useFrontendItem.isHidden = server != .managed
+        restoreFrontendItem.isEnabled = !busy && workspace.frontend != nil
+        restoreFrontendItem.isHidden = workspace.frontend == nil
         settingsItem.isEnabled = server != .stopped
     }
 
@@ -166,6 +181,76 @@ import AppKit
         }
     }
 
+    @objc private func useWorktreeFrontend() {
+        guard !runningOperation, !workspace.hasSheet, server == .managed else { return }
+        workspace.show()
+        setBusy(true)
+        workspace.frontendPickerOpen = true
+        Task {
+            defer {
+                workspace.frontendPickerOpen = false
+                setBusy(false)
+            }
+            let choices = await frontends.discover()
+            let picker = WorktreeFrontendPicker(frontends: choices, current: workspace.frontend)
+            let verified = await picker.choose(in: workspace.window) { [self] origin, selected in
+                try await verifiedFrontend(origin, selected: selected)
+            }
+            guard let verified else { return }
+            await showWorktreeFrontend(verified)
+        }
+    }
+
+    @objc private func restoreBundledFrontend() {
+        guard !runningOperation, !workspace.hasSheet, workspace.frontend != nil else { return }
+        frontendMonitor?.cancel()
+        workspace.open(resuming: workspace.lastFrontendSession)
+        workspace.status(nil)
+        setBusy(false)
+    }
+
+    private func retryWorktreeFrontend() {
+        guard !runningOperation, !workspace.hasSheet, workspace.frontendDisconnected,
+              let previous = workspace.frontend else { return }
+        setBusy(true)
+        Task {
+            defer { setBusy(false) }
+            do {
+                let latest = try await verifiedFrontend(previous.origin.absoluteString)
+                guard latest.checkout == previous.checkout, latest.branch == previous.branch else {
+                    throw DesktopFailure("A different worktree frontend is using this URL. Choose it again from the Pi menu.")
+                }
+                await showWorktreeFrontend(latest)
+            } catch { workspace.status(error.localizedDescription) }
+        }
+    }
+
+    private func verifiedFrontend(_ origin: String, selected: WorktreeFrontend? = nil) async throws -> WorktreeFrontend {
+        guard let id = await runtime.managedServerID() else { throw DesktopFailure("The desktop-managed server is unavailable.") }
+        let frontend = try await frontends.verify(origin, selected: selected, managedID: id)
+        guard await runtime.managedServerID() == id else {
+            throw DesktopFailure("The desktop server changed while checking this frontend. Try again.")
+        }
+        return frontend
+    }
+
+    private func showWorktreeFrontend(_ frontend: WorktreeFrontend) async {
+        frontendMonitor?.cancel()
+        workspace.open(resuming: await workspace.frontendResumePath(), frontend: frontend)
+        workspace.status(nil)
+        frontendMonitor = Task { [weak self, frontends] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled, self?.workspace.frontend == frontend,
+                      self?.workspace.frontendDisconnected == false else { return }
+                let current = await frontends.isCurrent(frontend)
+                guard !Task.isCancelled, let self, workspace.frontend == frontend else { return }
+                if !current { workspace.disconnectFrontend(frontend); return }
+                _ = await workspace.frontendResumePath()
+            }
+        }
+    }
+
     @objc private func reloadUI() {
         guard !runningOperation, !workspace.hasSheet, server == .managed else { return }
         workspace.show()
@@ -175,7 +260,7 @@ import AppKit
             defer { setBusy(false) }
             do {
                 try await runtime.rebuildFrontend()
-                let path = (await workspace.session()).path
+                let path = await workspace.frontendResumePath()
                 workspace.open(resuming: path)
                 workspace.status(nil)
             } catch {
@@ -210,7 +295,7 @@ import AppKit
             }
             do {
                 let previous = try runtime.config.savedVersion()
-                let path = (await workspace.session()).path
+                let path = await workspace.frontendResumePath()
                 workspace.status("Restarting Pi Make…")
                 do {
                     try await runtime.replace(with: candidate)

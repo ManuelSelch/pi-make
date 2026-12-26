@@ -2,13 +2,13 @@ import AppKit
 import WebKit
 
 @MainActor final class FolderPickerBridge: NSObject, WKScriptMessageHandlerWithReply {
-    private let origin: URL
+    private let origin: @MainActor () -> URL?
     private let managedServerID: @MainActor () async -> String?
     private let isBusy: @MainActor () -> Bool
     private let choose: @MainActor (String?) async -> String?
     private var picking = false
 
-    init(origin: URL, managedServerID: @escaping @MainActor () async -> String?, isBusy: @escaping @MainActor () -> Bool,
+    init(origin: @escaping @MainActor @autoclosure () -> URL?, managedServerID: @escaping @MainActor () async -> String?, isBusy: @escaping @MainActor () -> Bool,
          choose: @escaping @MainActor (String?) async -> String?) {
         self.origin = origin
         self.managedServerID = managedServerID
@@ -18,7 +18,7 @@ import WebKit
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
         let sender = message.frameInfo.securityOrigin
-        guard message.frameInfo.isMainFrame, sender.protocol == origin.scheme,
+        guard let origin = origin(), message.frameInfo.isMainFrame, sender.protocol == origin.scheme,
               sender.host == origin.host, sender.port == origin.port else {
             return (nil, "The folder picker is available only in the local workspace.")
         }
