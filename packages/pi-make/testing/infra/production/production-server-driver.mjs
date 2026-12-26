@@ -8,6 +8,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PiClient, createWebSocketTransport } from '@manuelselch/pi-sdk';
+import { PROTOCOL_VERSION } from '@manuelselch/pi-sdk/protocol';
 import WebSocket from 'ws';
 import { resolveNpmCli } from '../../../dist/shared/node/npm-command.js';
 
@@ -77,7 +78,7 @@ execFileSync(process.execPath, [${JSON.stringify(resolveNpmCli())}, 'run', 'buil
     const record = await this.pid();
     assert.equal(record.port, this.port); assert.equal(record.cwd, join(this.directory, 'project'));
     const identity = await (await fetch(`http://127.0.0.1:${this.port}/api/pi-chat/instance`)).json();
-    assert.deepEqual(identity, { id: record.id, pid: record.pid });
+    assert.deepEqual(identity, { id: record.id, pid: record.pid, protocol: PROTOCOL_VERSION });
     process.kill(record.pid, 0);
   }
   async client() {

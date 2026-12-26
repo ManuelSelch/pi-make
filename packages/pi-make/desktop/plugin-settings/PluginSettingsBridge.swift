@@ -1,12 +1,12 @@
 import WebKit
 
 @MainActor final class PluginSettingsBridge: NSObject, WKScriptMessageHandlerWithReply {
-    private let origin: URL
+    private let origin: @MainActor () -> URL?
     private let status: @MainActor () async throws -> [String: String]
     private let edit: @MainActor (String) async throws -> [String: String]
     private let reload: @MainActor (String, Bool) async throws -> [String: String]
 
-    init(origin: URL, status: @escaping @MainActor () async throws -> [String: String],
+    init(origin: @escaping @MainActor @autoclosure () -> URL?, status: @escaping @MainActor () async throws -> [String: String],
          edit: @escaping @MainActor (String) async throws -> [String: String],
          reload: @escaping @MainActor (String, Bool) async throws -> [String: String]) {
         self.origin = origin
@@ -17,7 +17,7 @@ import WebKit
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
         let sender = message.frameInfo.securityOrigin
-        guard message.frameInfo.isMainFrame, sender.protocol == origin.scheme,
+        guard let origin = origin(), message.frameInfo.isMainFrame, sender.protocol == origin.scheme,
               sender.host == origin.host, sender.port == origin.port else {
             return (nil, "Plugin settings are available only in the local workspace.")
         }

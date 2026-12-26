@@ -1,14 +1,23 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { PROTOCOL_VERSION } from "@manuelselch/pi-sdk/protocol";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import { chatBuildIdentity } from "./src/shared/node/build-identity.js";
+import { desktopFrontend } from "./src/shared/node/desktop-frontend-vite.js";
 
 // Kept in sync with the server's own PI_CHAT_PORT so a second instance can run
 // alongside an existing one.
 const serverPort = Number(process.env.PI_CHAT_PORT ?? 8788);
 
+const mode = process.env.PI_CHAT_DESKTOP_FRONTEND;
+const worktree = mode === "discover" || mode === "manual";
+
 export default defineConfig({
-  plugins: [tailwindcss(), react()],
+  plugins: [tailwindcss(), react(), ...(worktree ? [desktopFrontend({ backendPort: serverPort, protocol: PROTOCOL_VERSION,
+    directory: mode === "discover" ? join(homedir(), "Library", "Application Support", "Pi Chat Desktop", "worktree-frontends") : undefined,
+  })] : [])],
   // Mockups have their own dependencies and must not influence app pre-bundling.
   optimizeDeps: { entries: ["index.html"] },
   // Keep Shiki languages/backends as lazy chunks instead of a monolithic worker.
@@ -27,6 +36,7 @@ export default defineConfig({
       },
       "/diagnostics": `http://127.0.0.1:${serverPort}`,
       "/api/pi-chat/plugin-builds/": `http://127.0.0.1:${serverPort}`,
+      ...(worktree && { "/api/pi-chat/instance": `http://127.0.0.1:${serverPort}` }),
     },
   },
   build: {

@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { PROTOCOL_VERSION } from "@manuelselch/pi-sdk/protocol";
 import { afterEach, expect, it, vi } from "vitest";
 import { installInstanceRoute } from "../instance-route.js";
 
@@ -14,7 +15,7 @@ it("serves the captured child incarnation without caching", () => {
   server.emit("request", { method: "GET", url: "/api/pi-chat/instance?probe=1" } as IncomingMessage, response as unknown as ServerResponse);
 
   expect(response.writeHead).toHaveBeenCalledWith(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-  expect(JSON.parse(response.end.mock.calls[0]![0])).toEqual({ id: "child-incarnation", pid: process.pid });
+  expect(JSON.parse(response.end.mock.calls[0]![0])).toEqual({ id: "child-incarnation", pid: process.pid, protocol: PROTOCOL_VERSION });
 });
 it("does not advertise a managed incarnation for a manually launched host", () => {
   vi.stubEnv("PI_CHAT_INSTANCE_ID", undefined);
@@ -24,7 +25,7 @@ it("does not advertise a managed incarnation for a manually launched host", () =
 
   server.emit("request", { method: "GET", url: "/api/pi-chat/instance" } as IncomingMessage, response as unknown as ServerResponse);
 
-  expect(JSON.parse(response.end.mock.calls[0]![0])).toEqual({ id: null, pid: process.pid });
+  expect(JSON.parse(response.end.mock.calls[0]![0])).toEqual({ id: null, pid: process.pid, protocol: PROTOCOL_VERSION });
 });
 it("preserves existing request handlers for every other route", () => {
   const original = vi.fn();
