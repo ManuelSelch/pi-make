@@ -15,6 +15,7 @@ beforeEach(async () => {
   await entry.setup({
     signal: new AbortController().signal,
     onCleanup: vi.fn(),
+    consume: vi.fn(),
     provide: vi.fn((_contract, implementation) => { provider = implementation; }),
   });
 });

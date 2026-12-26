@@ -1,0 +1,276 @@
+import { randomUUID } from "node:crypto";
+import type { Board, Review } from "../contract.js";
+import type { Report, Run } from "./state.js";
+
+type Task = Board["queue"][number];
+type Candidate = NonNullable<Run["candidate"]>;
+type Phase = Board["active"][number]["phase"];
+type Rules = { branch: string; target: string; todo: string; progress: string; review: string; done: string; factory: string; reviewer: string; retries: number; ciTimeoutMs: number };
+export interface Ports {
+  runs: Run[];
+  save(): Promise<void>;
+  stopped?(): boolean;
+  describe(): Rules;
+  tracker: {
+    queue(status: string, assignee: string): Promise<Task[]>;
+    lookup(id: string): Promise<{ status: string; assigneeId: string | null }>;
+    description(id: string): Promise<string>;
+    move(id: string, status: string, currentStatus: string, assignee: string): Promise<void>;
+    assign(id: string, assignee: string, status: string, currentAssignee: string): Promise<void>;
+  };
+  checkout(run: Run): Promise<string>;
+  session(run: Run): Promise<{ sessionId: string; sessionPath?: string }>;
+  prompt(id: string, message: string): Promise<void>;
+  prepareCiRepair?(path: string): Promise<void>;
+  integrate(run: Run): Promise<{ kind: "conflict" } | { kind: "ready"; candidate: Candidate }>;
+  check(path: string, candidate: Candidate): Promise<{ ok: boolean; detail: string }>;
+  inspect(path: string, candidate: Candidate): Promise<string | null>;
+  push(path: string, candidate: Candidate): Promise<"accepted" | "moved">;
+  ci(sha: string): Promise<{ outcome: "waiting" | "green" | "red" | "unavailable"; url?: string; detail?: string }>;
+}
+const visiblePhase: Partial<Record<Run["step"], Phase>> = {
+  claim: "Queued", implement: "Implementing", merge: "Merge", check: "Local checks", approval: "Approval", push: "Push", ci: "CI on main", complete: "CI on main",
+};
+const kickoff = "Work on the assigned task in this worktree only. Do not push, modify the factory configuration, or use credentials. Make and test the patch. Call factory_report once at the end with ready, a question for the user, or a blocker. Use this tool instead of interactive confirmation or questionnaire tools. If you ask a question, stop after the tool call.";
+
+export function createCoordinator(ports: Ports) {
+  let queue: Task[] = [];
+  let available = true;
+  let ticking = false;
+  let storageFailed = false;
+  const reviewing = new Set<string>();
+  const rules = ports.describe();
+  const stopped = () => storageFailed || ports.stopped?.() === true;
+  async function save() {
+    try { await ports.save(); }
+    catch (error) { storageFailed = true; available = false; throw error; }
+  }
+  const move = async (run: Run, step: Run["step"], fields: Partial<Run> = {}) => {
+    Object.assign(run, fields, { step, since: Date.now() });
+    await save();
+  };
+  const handoff = (run: Run, reason: string, isQuestion = false) => move(run, "handoff", { reason, issue: isQuestion ? "question" : "review", inTurn: false });
+  async function stillOwned(run: Run) {
+    const task = await ports.tracker.lookup(run.id);
+    if (task.status === rules.progress && task.assigneeId === rules.factory) return true;
+    await move(run, "review", { issue: "review", reason: "The task status or assignee changed in Kaneo. No further work was dispatched." });
+    return false;
+  }
+  async function repair(run: Run, issue: "merge" | "local" | "ci", request: string) {
+    if (run.attempts >= rules.retries) return handoff(run, `Repair limit reached. ${request}`);
+    await move(run, "implement", { issue, request, attempts: run.attempts + 1, turn: issue === "merge" ? "merge" : "implement", report: undefined, candidate: undefined, reviewId: undefined, approval: undefined });
+  }
+  async function act(run: Run) {
+    if (stopped()) return;
+    const tracker = ports.tracker;
+    switch (run.step) {
+      case "claim": {
+        const task = await tracker.lookup(run.id);
+        if (task.assigneeId !== rules.factory || ![rules.todo, rules.progress].includes(task.status)) {
+          ports.runs.splice(ports.runs.indexOf(run), 1); await save(); return;
+        }
+        if (task.status === rules.todo && !stopped()) await tracker.move(run.id, rules.progress, rules.todo, rules.factory);
+        return move(run, "implement");
+      }
+      case "handoff": {
+        const task = await tracker.lookup(run.id);
+        if (stopped()) return;
+        if (task.status === rules.progress && task.assigneeId === rules.factory) {
+          await tracker.move(run.id, rules.review, rules.progress, rules.factory);
+        } else if (task.status !== rules.review) {
+          return move(run, "review", { issue: "review", reason: "The task changed before the handoff could be recorded." });
+        }
+        const current = await tracker.lookup(run.id);
+        if (stopped()) return;
+        if (current.status === rules.review && current.assigneeId === rules.factory) await tracker.assign(run.id, rules.reviewer, rules.review, rules.factory);
+        else if (current.status !== rules.review || current.assigneeId !== rules.reviewer)
+          return move(run, "review", { issue: "review", reason: "The reviewer or status changed in Kaneo." });
+        return move(run, run.issue === "question" ? "blocked" : run.issue === "approval" ? "approval" : "review", { reviewerOwns: true });
+      }
+      case "resume": {
+        const current = await tracker.lookup(run.id);
+        if (stopped()) return;
+        if (!run.reviewerOwns || ![rules.review, rules.progress].includes(current.status) || ![rules.reviewer, rules.factory].includes(current.assigneeId ?? ""))
+          return move(run, "review", { issue: "review", reason: "The task changed while awaiting review." });
+        if (current.assigneeId === rules.reviewer) await tracker.assign(run.id, rules.factory, current.status, rules.reviewer);
+        const verified = await tracker.lookup(run.id);
+        if (stopped()) return;
+        if (verified.assigneeId !== rules.factory || ![rules.review, rules.progress].includes(verified.status))
+          return move(run, "review", { issue: "review", reason: "The task changed while resuming." });
+        if (verified.status === rules.review) await tracker.move(run.id, rules.progress, rules.review, rules.factory);
+        const next = run.resumeTo ?? "implement";
+        const request = run.request ?? (run.answer ? `Resume after the user's answer:\n${run.answer}` : undefined);
+        return move(run, next, { request, answer: undefined, resumeTo: undefined, reviewerOwns: false, issue: run.turn === "merge" ? "merge" : undefined });
+      }
+      case "complete": {
+        const task = await tracker.lookup(run.id);
+        if (stopped()) return;
+        if (task.status !== rules.done) {
+          if (task.status !== rules.progress || task.assigneeId !== rules.factory) return stillOwned(run).then(() => undefined);
+          await tracker.move(run.id, rules.done, rules.progress, rules.factory);
+        }
+        return move(run, "done");
+      }
+      case "blocked": case "approval": case "review": case "done": return;
+    }
+    if (!await stillOwned(run) || stopped()) return;
+    switch (run.step) {
+      case "implement": {
+        if (run.inTurn) return handoff(run, "The server was interrupted during a Pi turn. Review the saved session before continuing.");
+        try {
+          const path = await ports.checkout(run);
+          run.worktree = path;
+          if (run.issue === "ci") await ports.prepareCiRepair?.(path);
+          const session = await ports.session(run);
+          if (stopped()) return;
+          const request = run.request ?? `Kaneo task ${run.ticket}: ${run.title}\n\n${await tracker.description(run.id)}`;
+          if (stopped()) return;
+          Object.assign(run, session, { inTurn: true, report: undefined });
+          await save();
+          if (stopped()) return;
+          await ports.prompt(session.sessionId, `${kickoff}\n\n${request}`);
+        } catch { if (!stopped()) await handoff(run, "The Pi session or checkout could not complete its turn. Inspect the worktree and session."); return; }
+        if (stopped()) return;
+        const report = run.report as Report | undefined;
+        if (report?.kind === "question") return handoff(run, "The Pi session has a question for you.", true);
+        if (report?.kind !== "ready") return handoff(run, report?.detail ?? "The Pi turn ended without a factory result.");
+        return move(run, "merge", { inTurn: false, report: undefined, request: undefined });
+      }
+      case "merge": {
+        let result: Awaited<ReturnType<Ports["integrate"]>>;
+        try { result = await ports.integrate(run); }
+        catch { if (!stopped()) await handoff(run, "Could not integrate the candidate with the configured target branch."); return; }
+        if (stopped()) return;
+        if (result.kind === "conflict") return repair(run, "merge", "Resolve the existing merge conflicts in the factory worktree and finish the merge without discarding main's changes. Then report ready for fresh checks.");
+        return move(run, "check", { candidate: result.candidate, issue: undefined, turn: undefined });
+      }
+      case "check": {
+        if (!run.worktree || !run.candidate) return handoff(run, "The integrated candidate is missing.");
+        let result: Awaited<ReturnType<Ports["check"]>>;
+        try { result = await ports.check(run.worktree, run.candidate); }
+        catch { if (!stopped()) await handoff(run, "The approved Pi pipeline could not run. Check its setup and approval."); return; }
+        if (stopped()) return;
+        if (!result.ok) return repair(run, "local", `Local checks failed before push. Fix the issue and report ready.\n\n${result.detail}`);
+        return move(run, "handoff", { issue: "approval", reviewId: randomUUID(), approval: undefined });
+      }
+      case "push": {
+        if (!run.worktree || !run.candidate || !run.approval || run.approval.revision !== run.reviewId ||
+          run.approval.sha !== run.candidate.sha || run.approval.base !== run.candidate.base)
+          return handoff(run, "No approval matches the checked candidate. Nothing further was pushed.");
+        let result: Awaited<ReturnType<Ports["push"]>>;
+        try { result = await ports.push(run.worktree, run.candidate); }
+        catch (error) {
+          if (Date.now() - run.since < rules.ciTimeoutMs) throw error;
+          if (!stopped()) await handoff(run, "Could not confirm a fast-forward push to the target branch. Inspect the remote before retrying.");
+          return;
+        }
+        if (stopped()) return;
+        if (result === "moved") return move(run, "merge", { candidate: undefined, approval: undefined, reviewId: undefined });
+        return move(run, "ci", { ciStarted: Date.now(), ciUrl: undefined });
+      }
+      case "ci": {
+        if (!run.candidate) return handoff(run, "The pushed candidate is missing.");
+        if (Date.now() - (run.ciStarted ?? Date.now()) >= rules.ciTimeoutMs) return handoff(run, "CI did not report a green result before the deadline.");
+        const result = await ports.ci(run.candidate.sha);
+        if (stopped()) return;
+        if (result.url && run.ciUrl !== result.url) { run.ciUrl = result.url; await save(); }
+        if (result.outcome === "green") return move(run, "complete");
+        if (result.outcome === "unavailable") return handoff(run, "The configured CI run did not complete successfully.");
+        if (result.outcome === "red") return repair(run, "ci", `CI on the published commit ${run.candidate.sha} failed. Fix it without discarding later changes from main. CI: ${result.url ?? "read the configured GitHub Actions run"}.\n\n${result.detail ?? ""}`);
+      }
+    }
+  }
+  async function reviewCandidate(id: string, revision?: string): Promise<Review | null> {
+    const run = ports.runs.find(item => item.id === id && item.step === "approval");
+    if (stopped() || !run?.candidate || !run.worktree || !run.reviewId || reviewing.has(id) || (revision && revision !== run.reviewId)) return null;
+    const candidate = run.candidate;
+    const expected = run.reviewId;
+    reviewing.add(id);
+    try {
+      const current = await ports.tracker.lookup(id);
+      if (stopped()) return null;
+      if (current.status !== rules.review || current.assigneeId !== rules.reviewer) {
+        await move(run, "review", { issue: "review", reason: "The task changed in Kaneo. No push was authorized." });
+        return null;
+      }
+      const patch = await ports.inspect(run.worktree, candidate);
+      if (stopped() || run.step !== "approval" || run.reviewId !== expected) return null;
+      if (patch === null) {
+        await move(run, "resume", { resumeTo: "merge", candidate: undefined, approval: undefined, reviewId: undefined,
+          reason: "The candidate or main changed. The Factory will merge, recheck, and request approval again." });
+        return null;
+      }
+      if (!patch.trim()) return null;
+      return { id, ticket: run.ticket, revision: expected, ...candidate, patch, target: rules.target };
+    } finally { reviewing.delete(id); }
+  }
+  async function decide(id: string, revision: string, feedback?: string) {
+    const review = await reviewCandidate(id, revision);
+    const run = ports.runs.find(item => item.id === id && item.step === "approval" && item.reviewId === revision);
+    if (!review || !run || stopped()) return false;
+    const request = feedback ? `The reviewer requested changes before push:\n${feedback}` : undefined;
+    await move(run, "resume", { resumeTo: feedback ? "implement" : "push", request, reason: undefined,
+      approval: feedback ? undefined : { revision, sha: review.sha, base: review.base },
+      ...(feedback ? { candidate: undefined, reviewId: undefined } : {}) });
+    return true;
+  }
+  return {
+    review: reviewCandidate,
+    decide,
+    canReconfigure: () => !ticking && !reviewing.size && ports.runs.every(run => run.step === "done" || run.step === "review"),
+    async tick() {
+      if (ticking || stopped()) return;
+      ticking = true;
+      try {
+        queue = await ports.tracker.queue(rules.todo, rules.factory);
+        if (stopped()) return;
+        available = true;
+        const current = ports.runs.find(run => !["done", "review", "blocked", "approval", "resume"].includes(run.step)) ?? ports.runs.find(run => run.step === "resume");
+        if (current) { await act(current); return; }
+        const next = queue.find(item => !ports.runs.some(run => run.id === item.id));
+        if (next) {
+          const run: Run = { ...next, step: "claim", since: Date.now(), attempts: 0 };
+          ports.runs.push(run);
+          try { await save(); }
+          catch (error) { ports.runs.pop(); throw error; }
+          await act(run);
+        }
+      } catch { available = false; }
+      finally { ticking = false; }
+    },
+    managesTurn(id: string) { return !stopped() && ports.runs.some(run => run.sessionId === id && run.inTurn && run.step === "implement"); },
+    async report(id: string, report: Report) {
+      const run = ports.runs.find(item => item.sessionId === id && item.inTurn && item.step === "implement");
+      if (!run || run.report || stopped()) return false;
+      run.report = report;
+      await save();
+      return true;
+    },
+    async answer(id: string, answer: string) {
+      const run = ports.runs.find(item => item.sessionId === id && item.step === "blocked" && item.issue === "question");
+      if (!run || !answer.trim() || stopped()) return false;
+      await move(run, "resume", { answer });
+      return true;
+    },
+    async bindBlockedSession(path: string, id: string) {
+      const run = ports.runs.find(item => item.sessionPath === path && item.step === "blocked");
+      if (run && run.sessionId !== id && !stopped()) { run.sessionId = id; await save(); }
+    },
+    board(): Board {
+      const task = (run: Run) => ({ id: run.id, ticket: run.ticket, title: run.title });
+      return {
+        status: available ? "ready" : "unavailable", branch: rules.branch,
+        queue: queue.filter(item => !ports.runs.some(run => run.id === item.id)),
+        active: ports.runs.filter(run => run.step !== "done").map(run => ({
+          ...task(run), phase: run.issue === "merge" ? "Merge" : visiblePhase[run.step] ?? (run.ciUrl ? "CI on main" : run.turn === "merge" ? "Merge" : "Implementing"), since: run.since,
+          ...(run.issue && (run.issue !== "approval" || run.step === "approval") ? { issue: run.issue } : {}), ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+          ...(run.sessionPath ? { sessionPath: run.sessionPath } : {}), ...(run.ciUrl ? { ciUrl: run.ciUrl } : {}),
+          ...((run.step === "review" || run.step === "resume" || run.step === "merge") && run.reason ? { reason: run.reason.split("\n")[0]?.slice(0, 800) } : {}),
+        })),
+        recent: ports.runs.filter(run => run.step === "done").slice(-5).reverse().map(run => ({
+          ...task(run), since: run.since, ...(run.ciUrl ? { ciUrl: run.ciUrl } : {}),
+        })),
+      };
+    },
+  };
+}

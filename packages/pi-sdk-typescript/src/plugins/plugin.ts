@@ -1,6 +1,6 @@
 import type { CancellationSignal } from "../platform.js";
 import type { PluginUI } from "./plugin-ui.js";
-import { assertIdentifier, type RemoteContract, type RemoteContractImplementation } from "./remote-contract.js";
+import { assertIdentifier, type RemoteContract, type RemoteContractClient, type RemoteContractImplementation } from "./remote-contract.js";
 
 export type PluginCleanup = () => void | Promise<void>;
 
@@ -17,6 +17,8 @@ export interface PluginAgentSessions {
 export interface HostPluginContext {
   readonly signal: CancellationSignal;
   provide<C extends RemoteContract>(contract: C, implementation: RemoteContractImplementation<C>): void;
+  /** Calls a declared host dependency without exposing it through browser RPC. */
+  consume<C extends RemoteContract>(contract: C): RemoteContractClient<C>;
   onCleanup(cleanup: PluginCleanup): void;
 }
 

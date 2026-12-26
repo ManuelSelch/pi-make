@@ -1,0 +1,89 @@
+import { ActionIcon, Anchor, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
+import { IconArrowBackUp, IconArrowUpRight, IconCheck, IconCircle, IconClock, IconGitBranch, IconList, IconRobot } from "@tabler/icons-react";
+import { phases, type Board } from "../contract.js";
+
+type Run = Board["active"][number];
+type Props = { board: Board; openSession?(run: Run): void; openReview?(id: string): void };
+const statusText = { unconfigured: "Configure the factory on this server.", "other-repo": "This repository isn’t configured for the factory.", unavailable: "The factory could not check for work.", ready: "" };
+const duration = (since: number) => {
+  const seconds = Math.max(0, Math.floor((Date.now() - since) / 1000));
+  return seconds < 60 ? `${seconds}s` : seconds < 3600 ? `${Math.floor(seconds / 60)}m ${seconds % 60}s` : `${Math.floor(seconds / 3600)}h`;
+};
+const ciLabel = "Open GitHub CI run";
+function CiLink({ url }: { url?: string }) {
+  if (!url || new URL(url).origin !== "https://github.com") return null;
+  return <ActionIcon component="a" href={url} target="_blank" rel="noopener noreferrer" variant="subtle" color="gray" size="sm" aria-label={ciLabel}><IconArrowUpRight size={14}/></ActionIcon>;
+}
+
+function Loop({ run }: { run: Run }) {
+  const index = phases.indexOf(run.phase);
+  return <div className="sf-map" data-blocked={run.issue === "question"}>
+    <ol className="sf-steps" aria-label="Run progress">
+      {phases.map((phase, i) => {
+        const failed = (run.issue === "local" && phase === "Local checks") || (run.issue === "ci" && phase === "CI on main");
+        const blocked = i === index && run.issue === "question";
+        const current = i === index && !blocked;
+        const passed = i < index;
+        return <li key={phase} aria-current={current ? "step" : undefined} data-step={failed ? "failed" : passed ? "passed" : current ? "current" : "pending"}>
+          {blocked && <span className="sf-blocked" aria-current="step"><span>Blocked</span><span className="sf-dot" aria-hidden="true"><IconCircle size={7} fill="currentColor"/></span></span>}
+          <span className="sf-dot" aria-hidden="true">{failed ? "!" : passed ? <IconCheck size={11}/> : current ? <IconCircle size={7} fill="currentColor"/> : "·"}</span>
+          <span>{phase}{failed && <span className="sr-only"> failed on the previous attempt</span>}</span>
+        </li>;
+      })}
+    </ol>
+    <ul className="sf-routes" aria-label="Retry paths">
+      <li className="sf-return sf-return-local" data-active={run.issue === "local"}><span><IconArrowBackUp size={12} aria-hidden="true"/> Local checks fail<span className="sf-destination"> → Implementing</span></span></li>
+      <li className="sf-return sf-return-ci" data-active={run.issue === "ci"}><span><IconArrowBackUp size={12} aria-hidden="true"/> Main CI fails<span className="sf-destination"> → Implementing</span></span></li>
+    </ul>
+  </div>;
+}
+
+function RunCard({ run, openSession, openReview }: { run: Run; openSession?: Props["openSession"]; openReview?: Props["openReview"] }) {
+  const canOpen = openSession && (run.sessionId || run.sessionPath);
+  const review = run.issue === "review";
+  return <Paper p="sm" withBorder bg="var(--sf-card)">
+    <Group justify="space-between" gap="xs">
+      <Text size="xs" ff="monospace" c="dimmed">{run.ticket}</Text>
+      {canOpen && <ActionIcon variant="subtle" color="gray" size="sm" onClick={() => openSession(run)} aria-label={run.issue === "question" ? "Open session to answer" : "Open session"}><IconArrowUpRight size={15}/></ActionIcon>}
+    </Group>
+    <Text fw={650}>{run.title}</Text>
+    <Group gap={5} c="dimmed" mt={4}><IconClock size={13} aria-hidden="true"/><Text size="xs">{duration(run.since)} in this state</Text></Group>
+    <Loop run={run}/>
+    {(review || run.reason) && <Text c="orange" size="xs">{run.reason ?? "Manual review needed."}</Text>}
+    {run.issue === "approval" && openReview && <Button size="compact-sm" variant="light" onClick={() => openReview(run.id)}>Review changes</Button>}
+    {run.issue === "merge" && <Text c="orange" size="xs">Resolving merge conflicts before fresh local checks.</Text>}
+    {run.ciUrl && run.issue !== "question" && <Anchor href={run.ciUrl} size="xs" target="_blank" rel="noopener noreferrer">CI run</Anchor>}
+  </Paper>;
+}
+export function FactoryBoard({ board, openSession, openReview }: Props) {
+  const needsAttention = (run: Run) => run.issue === "question" || run.issue === "review" || run.issue === "approval";
+  const inFlight = board.active.filter(run => !needsAttention(run));
+  const needsYou = board.active.filter(needsAttention);
+  return <section className="sf-panel h-full min-h-0 overflow-auto px-4 pb-8 pt-5" aria-label="Software Factory">
+    <Group justify="space-between" align="start" mb="lg">
+      <Stack gap={3}><Title order={2} size="h3">Factory</Title>
+        <Group gap={5} c="dimmed"><IconGitBranch size={13} aria-hidden="true"/><Text size="xs">Direct to <code>{board.branch}</code></Text></Group>
+      </Stack>
+      {board.status === "ready" && <Text size="xs" c="dimmed" className="rounded-full border border-[var(--mantine-color-default-border)] px-3 py-1.5">{inFlight.length ? "Worker active" : "Worker idle"}</Text>}
+    </Group>
+    {board.status !== "ready" && <Text size="sm" mb="md" c="dimmed" role="status">{statusText[board.status]}</Text>}
+    {(board.status === "ready" || board.active.length > 0) && <Stack gap="lg">
+      <Stack gap="xs">
+        <Group gap={6}><IconRobot size={16} aria-hidden="true"/><Title order={3} size="sm">Active run</Title></Group>
+        {inFlight.length ? inFlight.map(run => <RunCard key={run.id} run={run} openSession={openSession}/>) : <Paper p="sm" withBorder><Text size="sm" c="dimmed">No active run</Text></Paper>}
+      </Stack>
+      {!!needsYou.length && <Stack gap="xs">
+        <Title order={3} size="sm">Needs attention</Title>
+        {needsYou.map(run => <RunCard key={run.id} run={run} openSession={openSession} openReview={openReview}/>)}
+      </Stack>}
+      <Stack gap="xs">
+        <Group gap={6}><IconList size={16} aria-hidden="true"/><Title order={3} size="sm">Queue</Title><Text size="xs" c="dimmed">{board.queue.length}</Text></Group>
+        <Paper withBorder>{board.queue.length ? board.queue.map(task => <Group key={task.id} gap="sm" px="sm" py={7} className="border-b border-[var(--mantine-color-default-border)] last:border-0"><Text size="xs" ff="monospace" c="dimmed">{task.ticket}</Text><Text size="sm">{task.title}</Text></Group>) : <Text p="sm" size="sm" c="dimmed">No tasks assigned to TSF in Todo</Text>}</Paper>
+      </Stack>
+      {!!board.recent.length && <Stack gap="xs">
+        <Group gap={6}><IconCheck size={16} aria-hidden="true"/><Title order={3} size="sm">Recently done</Title></Group>
+        <Paper withBorder>{board.recent.map(task => <Group key={task.id} gap="sm" px="sm" py={7} className="border-b border-[var(--mantine-color-default-border)] last:border-0"><Text size="xs" ff="monospace" c="dimmed">{task.ticket}</Text><Text size="sm" style={{ flex: 1 }}>{task.title}</Text><CiLink url={task.ciUrl}/></Group>)}</Paper>
+      </Stack>}
+    </Stack>}
+  </section>;
+}

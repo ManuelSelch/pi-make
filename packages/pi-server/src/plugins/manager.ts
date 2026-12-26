@@ -173,6 +173,12 @@ export function createPluginManager(definitions: readonly Plugin[], options: Plu
           if (activation.providers.has(contract.id) || providers.has(contract.id)) throw new Error(`Duplicate provider: ${contract.id}`);
           activation.providers.set(contract.id, createProvider(declared, implementation));
         },
+        consume(contract) {
+          assertAlive();
+          const declared = record.plugin.requires?.some(item => item.id === contract.id && item.version === contract.version);
+          if (!declared) throw new Error(`Required contract is not declared: ${contract.id}`);
+          return createContractClient(contract, () => activation.controller.signal.aborted ? undefined : providers.get(contract.id));
+        },
         onCleanup(release) {
           assertAlive();
           if (typeof release !== "function") throw new Error("Plugin cleanup must be a function.");

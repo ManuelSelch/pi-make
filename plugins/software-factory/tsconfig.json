@@ -1,0 +1,1 @@
+{ "extends": "../../config/plugins/tsconfig.json", "compilerOptions": { "types": ["node", "react"] }, "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx"] }

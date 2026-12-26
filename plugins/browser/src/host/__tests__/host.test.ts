@@ -41,6 +41,7 @@ function setup() {
   plugin.host().setup({
     signal: abort.signal,
     onCleanup: (fn: typeof cleanup) => { cleanup = fn; },
+    consume: vi.fn(),
     provide: (contract: typeof previewContract, handlers: typeof rpc) => { if (contract.id === previewContract.id) rpc = handlers; },
   } as HostPluginContext);
   sessionTools({ registerTool: (tool: Tool) => { tools.set(tool.name, tool); } } as unknown as ExtensionAPI, {
