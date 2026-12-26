@@ -88,7 +88,7 @@ test("native worktree commands still create and enter a checkout when the UI plu
   await app.settings.close();
   await app.sessions.shouldHaveWorktreeControls(false);
 
-  await app.chat.sendPrompt("/worktree create feature/new-checkout");
+  await app.chat.sendPrompt("/fixture-worktree create feature/new-checkout");
 
   await app.inbox.open();
   await app.inbox.shouldShowWorktreeSession("optional-worktrees", "feature/new-checkout");

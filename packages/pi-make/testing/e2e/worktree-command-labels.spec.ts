@@ -16,7 +16,7 @@ test.afterEach(async () => { await app.dispose(); });
 test("creating a worktree via a slash command updates labels before the first message", async () => {
   await app.sessions.create({ responses: [] });
 
-  await app.chat.sendPrompt("/worktree create feature/new-checkout");
+  await app.chat.sendPrompt("/fixture-worktree create feature/new-checkout");
 
   await app.inbox.shouldShowWorktreeSession("command-repository", "feature/new-checkout");
   await app.quickOpen.open();

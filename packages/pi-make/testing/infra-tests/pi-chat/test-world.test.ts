@@ -46,7 +46,7 @@ it("keeps worktree-command session files inside the disposable test world", asyn
   });
   const adapter = await world.create([]);
 
-  await adapter.prompt("/worktree create feature/new-checkout");
+  await adapter.prompt("/fixture-worktree create feature/new-checkout");
 
   const path = adapter.snapshot().sessionPath!;
   expect(adapter.snapshot().projectPath).toBe(join(world.projectPath, "new-checkout"));

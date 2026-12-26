@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAgentSessionFromServices, type AgentSession } from "@earendil-works/pi-coding-agent";
@@ -34,10 +34,18 @@ export class WorktreeSessionDriver {
     const git = (...args: string[]) => execFileSync("git", ["-C", this.source, ...args], { stdio: "pipe" });
     git("init", "-b", "main");
     git("-c", "user.name=Pi Fixture", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "initial");
-    git("worktree", "add", "--detach", this.target);
+    git("worktree", "add", "-b", "fixture-feature", this.target);
+    await writeFile(join(this.source, ".git", "info", "exclude"), ".pi/\n");
     await mkdir(join(this.target, ".pi", "prompts"), { recursive: true });
     await writeFile(join(this.target, ".pi", "prompts", "fixture-review.md"), "Review fixture PR $1 only.\n");
-    await writeFile(join(agent, "settings.json"), JSON.stringify({ cacheWarming: "off", compaction: { enabled: false } }));
+    const legacy = join(this.root, "legacy-worktree");
+    await mkdir(legacy);
+    await writeFile(join(legacy, "package.json"), JSON.stringify({ name: "@pify/worktree", pi: { extensions: ["./index.js"] } }));
+    await writeFile(join(legacy, "index.js"), `export default pi => {
+      pi.registerCommand("worktree", { description: "Deprecated extension", handler: async () => {} });
+      pi.registerCommand("legacy-worktree-probe", { handler: async () => {} });
+    };`);
+    await writeFile(join(agent, "settings.json"), JSON.stringify({ packages: [legacy], cacheWarming: "off", compaction: { enabled: false } }));
     vi.stubEnv("PI_CODING_AGENT_DIR", agent);
     const create = (await vi.importActual<typeof import("@earendil-works/pi-coding-agent")>("@earendil-works/pi-coding-agent")).createAgentSessionFromServices;
     vi.mocked(createAgentSessionFromServices).mockImplementation(async options => {
@@ -102,8 +110,65 @@ export class WorktreeSessionDriver {
 
   shouldOfferWorktreeTools(available: boolean) {
     const names = this.sourceRuntime.getAllTools().map(tool => tool.name);
-    expect(names.includes("worktree_move_session")).toBe(available);
-    expect(names.includes("worktree_start_session")).toBe(available);
+    for (const name of ["worktree_list", "worktree_create", "worktree_merge", "worktree_remove", "worktree_move_session", "worktree_start_session"]) {
+      expect(names.includes(name), name).toBe(available);
+    }
+    const runner = this.sourceRuntime.extensionRunner;
+    expect(Boolean(runner.getCommand("worktree"))).toBe(available);
+    expect(runner.getCommand("legacy-worktree-probe")).toBeUndefined();
+  }
+
+  async removeWorktree() {
+    this.wire.send("message.send", "remove", { message: `/worktree remove ${this.target}` }, this.origin.snapshot.sessionId);
+    await this.waitForTurn("remove");
+  }
+
+  async shouldCarryConversationIntoWorktreeAndBack() {
+    const switchCheckout = async (id: string, previous: string, message: string, target: string) => {
+      this.wire.send("message.send", id, { message }, previous);
+      const frame = await this.wire.wait(frame => frame.type === "event" && frame.event === "session.replaced" && frame.data.previousSessionId === previous);
+      if (frame.type !== "event" || frame.event !== "session.replaced") throw new Error("Expected session replacement");
+      expect(frame.data.snapshot.projectPath).toBe(target);
+      expect(JSON.stringify(frame.data.snapshot.messages)).toContain("Planning detail to preserve");
+      return frame.data.snapshot.sessionId;
+    };
+    const entered = await switchCheckout("enter", this.origin.snapshot.sessionId, "/worktree enter fixture-feature", this.target);
+    await switchCheckout("exit", entered, "/worktree exit", this.source);
+  }
+
+  async openCleanup() {
+    const sessionId = this.origin.snapshot.sessionId;
+    this.wire.send("message.send", "cleanup", { message: "/worktree cleanup" }, sessionId);
+    const frame = await this.wire.wait(frame => frame.type === "event" && frame.event === "prompt.list.changed"
+      && frame.sessionId === sessionId && frame.data.prompts.some(prompt => prompt.kind === "select" && prompt.title.startsWith("Clean up worktrees")));
+    if (frame.type !== "event" || frame.event !== "prompt.list.changed") throw new Error("Expected cleanup selector");
+    const selection = frame.data.prompts.find(prompt => prompt.kind === "select");
+    expect(selection).toMatchObject({ options: ["[x] fixture-feature", "Review cleanup", "Cancel cleanup"] });
+    return selection!.id;
+  }
+
+  async reviewCleanup(selectionId: string) {
+    const sessionId = this.origin.snapshot.sessionId;
+    this.wire.send("prompt.answer", "review-cleanup", { promptId: selectionId, result: { cancelled: false, value: "Review cleanup" } }, sessionId);
+    expect(await this.wire.response("review-cleanup")).toMatchObject({ ok: true });
+    const frame = await this.wire.wait(frame => frame.type === "event" && frame.event === "prompt.list.changed"
+      && frame.sessionId === sessionId && frame.data.prompts.some(prompt => prompt.kind === "confirm" && prompt.title === "Review worktree cleanup"));
+    if (frame.type !== "event" || frame.event !== "prompt.list.changed") throw new Error("Expected cleanup confirmation");
+    return frame.data.prompts.find(prompt => prompt.kind === "confirm")!.id;
+  }
+
+  async finishCleanup(promptId: string, confirmed: boolean) {
+    this.wire.send("prompt.answer", "finish-cleanup", { promptId, result: { cancelled: false, value: confirmed } }, this.origin.snapshot.sessionId);
+    expect(await this.wire.response("finish-cleanup")).toMatchObject({ ok: true });
+    await this.waitForTurn("cleanup");
+  }
+
+  async shouldKeepWorktree(kept: boolean, keepBranch: boolean) {
+    if (kept) await expect(access(this.target)).resolves.toBeUndefined();
+    else await expect(access(this.target)).rejects.toMatchObject({ code: "ENOENT" });
+    const branches = execFileSync("git", ["-C", this.source, "branch", "--list", "fixture-feature"], { encoding: "utf8" });
+    expect(branches.includes("fixture-feature")).toBe(keepBranch);
+    await expect(access(this.source)).resolves.toBeUndefined();
   }
 
   async shouldRejectMove(message: string) {

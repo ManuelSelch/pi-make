@@ -165,7 +165,7 @@ labels. This presentation does not modify runtime inventory. Row actions continu
 - Worktrees contributes launcher aliases and inline branch arguments for **New worktree** and **Move session to worktree**. Creation uses local `main` and fails visibly if it is absent; Move keeps the current branch as its base and preserves the conversation and draft, not source edits.
 - Push, merge and removal use the same launcher window for their plugin-owned preflight and confirmations. The launcher delegates Git operations to the plugin.
 
-- The Worktrees plugin contributes [two native Pi tools](../plugins/worktrees/src/host/session-tools.ts). The plugin validates the linked checkout and asks for confirmation. See [plugin session tools](plugin-runtime.md#native-pi-session-tools) for how Pi Server loads and withdraws contributions.
+- The Worktrees plugin contributes [native session handoff tools](../plugins/worktrees/src/host/session-tools.ts), plus [Git tools and the `/worktree` command](../plugins/worktrees/README.md). Handoffs validate the linked checkout and ask for confirmation. See [plugin session tools](plugin-runtime.md#native-pi-session-tools) for how Pi Server loads and withdraws contributions.
 - Move waits for Pi to settle and for the source prompt to finish, then uses the existing runtime relocation and `session.replaced` path. Start publishes a new live runtime before submitting its kickoff. Only replacement changes browser focus; neither tool adds a wire operation.
 
 ### Transcript streaming and scrolling

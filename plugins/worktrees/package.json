@@ -2,10 +2,11 @@
   "name": "@manuelselch/pi-plugin-worktrees",
   "version": "0.1.0",
   "type": "module",
-  "description": "Optional Git worktree sessions: create and move",
+  "description": "Create, enter, move, merge, remove and clean up Git worktrees",
   "files": [
     "dist",
     "docs",
+    "LICENSE.pify-worktree",
     "README.md"
   ],
   "exports": {
@@ -73,7 +74,7 @@
   "piPlugin": {
     "id": "worktrees",
     "name": "Worktrees",
-    "description": "Optional Git worktree sessions: create and move",
+    "description": "Create, enter, move, merge, remove and clean up Git worktrees",
     "defaultEnabled": true,
     "order": 8,
     "host": "./catalog/host",

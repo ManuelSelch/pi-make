@@ -206,10 +206,14 @@ export async function createPiServer(options: PiServerOptions = {}): Promise<PiS
       },
     }), (pluginId, error) => options.logger?.warn("plugin.session_tools_failed", { pluginId, message: error instanceof Error ? error.message : "Tool registration failed." }));
     const customFactory = typeof options.runtimeFactory === "function" ? options.runtimeFactory(sessionExtension) : options.runtimeFactory;
+    const runtimeOptions = sessionExtension ? {
+      sessionExtension,
+      managedWorktrees: options.pluginCatalog?.some(entry => entry.id === "worktrees" && entry.host),
+    } : undefined;
     const factory = customFactory ?? {
-      continueProject: (path: string) => PiRuntimeAdapter.create(path, sessionExtension),
-      openSession: (path: string) => PiRuntimeAdapter.openSession(path, sessionExtension),
-      newSession: (path: string) => PiRuntimeAdapter.newSession(path, sessionExtension),
+      continueProject: (path: string) => PiRuntimeAdapter.create(path, runtimeOptions),
+      openSession: (path: string) => PiRuntimeAdapter.openSession(path, runtimeOptions),
+      newSession: (path: string) => PiRuntimeAdapter.newSession(path, runtimeOptions),
     };
     const httpServer = createHttpServer(options.staticDirectory, options.logger);
     teardown.unshift(async () => {

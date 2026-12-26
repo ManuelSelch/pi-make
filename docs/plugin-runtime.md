@@ -73,9 +73,9 @@ sequenceDiagram
 
 ## Native Pi session tools
 
-- Managed host modules can return `sessionTools` from `createPlugin`. The [Server bridge](../packages/pi-server/src/plugins/session-tools.ts) passes Pi's native `registerTool` and `on` methods when the default Pi runtime loads or reloads its resources. Register tools during that callback and use unique names. Tools that interact with a browser view can define an allowlisted plugin RPC; [Files](../plugins/file-viewer/README.md#agent-access) is one example.
+- Managed host modules can return `sessionTools` from `createPlugin`. The [Server bridge](../packages/pi-server/src/plugins/session-tools.ts) passes Pi's native `registerTool`, `registerCommand` and `on` methods when the default Pi runtime loads or reloads its resources. Register tools and commands during that callback and use unique names. Tools that interact with a browser view can define an allowlisted plugin RPC; [Files](../plugins/file-viewer/README.md#agent-access) is one example.
 - The [activation-scoped session services](../packages/pi-sdk-typescript/src/plugins/plugin.ts) let tools queue relocation after the source work settles, start a fresh session with a kickoff, or look up a native session's live public incarnation ID. Plugins own target validation and confirmation; use the activation signal to abandon delayed work.
-- Disable or host-plugin reload revokes old tool calls and pending session actions that have not started. Existing tool names refresh on session reload without interrupting an active turn. Running sessions and applied changes are not undone.
+- Disable or host-plugin reload revokes old tool and command calls and pending session actions that have not started. Existing tool and command names refresh on session reload without interrupting an active turn. Running sessions and applied changes are not undone.
 
 ## Integration details
 
