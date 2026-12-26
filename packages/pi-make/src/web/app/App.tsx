@@ -36,13 +36,7 @@ export function App() {
   return (
     <AppControllerProvider>
       <ConfirmDialogProvider>
-        <WorkspaceNavigationProvider><RegisteredPlugins>
-          <OverlayController>
-            <SessionActionsProvider>
-              <Workspace />
-            </SessionActionsProvider>
-          </OverlayController>
-        </RegisteredPlugins></WorkspaceNavigationProvider>
+        <WorkspaceNavigationProvider><RegisteredPlugins><Workspace /></RegisteredPlugins></WorkspaceNavigationProvider>
       </ConfirmDialogProvider>
     </AppControllerProvider>
   );
@@ -50,9 +44,13 @@ export function App() {
 
 function Workspace() {
   const {app} = useAppController(selectLayout);
-  const showingSettings = useOverlays().state.settings;
   const view = app.activeSessionId && !app.viewClosed && !app.closingSessionIds.includes(app.activeSessionId) ? "transcript" : "home";
-  return <SidePanelProvider view={view}><GlobalKeyboardController /><PluginFileActionsProvider agentViewVisible={!showingSettings}><WidgetDisclosureProvider><AppContent /></WidgetDisclosureProvider></PluginFileActionsProvider></SidePanelProvider>;
+  return <SidePanelProvider view={view}><OverlayController><SessionActionsProvider><WorkspaceContent /></SessionActionsProvider></OverlayController></SidePanelProvider>;
+}
+
+function WorkspaceContent() {
+  const showingSettings = useOverlays().state.settings;
+  return <><GlobalKeyboardController /><PluginFileActionsProvider agentViewVisible={!showingSettings}><WidgetDisclosureProvider><AppContent /></WidgetDisclosureProvider></PluginFileActionsProvider></>;
 }
 
 function AppContent() {
@@ -65,7 +63,7 @@ function AppContent() {
     const returned = previousSettings.current && !settings;
     previousSettings.current = settings;
     if (!returned || overlays.state.quickOpen || hasVisibleDialog()) return;
-    if (!focusComposer()) document.querySelector<HTMLElement>("[data-projects-toggle]")?.focus({ preventScroll: true });
+    if (!focusComposer()) document.querySelector<HTMLElement>("[data-panel-restore], [data-projects-toggle]:not([hidden] *)")?.focus({ preventScroll: true });
   }, [settings, overlays.state.quickOpen]);
   const [footerHeight, setFooterHeight] = useState(170);
   const home = atHome(app);
@@ -81,14 +79,14 @@ function AppContent() {
   return (
     <>
     <AgentationFeedback />
-    <AppShell aria-hidden={settings || undefined} inert={settings || undefined} header={{ height: headerHeight }} padding={0} style={{
+    <AppShell aria-hidden={settings || undefined} inert={settings || undefined} header={{ height: headerHeight, collapsed: panel.expanded }} padding={0} style={{
       visibility: settings ? "hidden" : undefined,
-      "--pi-header-height": `${headerHeight}px`,
+      "--pi-header-height": panel.expanded ? "0px" : `${headerHeight}px`,
       "--pi-workspace-left": workspaceLeft,
       "--pi-workspace-right": `${panelWidth}px`,
       "--pi-projects-width": layout.sidebarWidth,
     } as CSSProperties}>
-      <HeaderContainer />
+      <div hidden={panel.expanded}><HeaderContainer /></div>
 
       <div inert={layout.panelStacked || undefined} style={layout.panelStacked ? {visibility:"hidden"} : undefined}>
         {home ? null : <WidgetDock widgets={widgetsDocked} />}

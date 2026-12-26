@@ -268,14 +268,18 @@ export class BrowserSessionsDriver {
     } finally { release(); }
   }
 
-  async switchTo(handle: BrowserSessionHandle): Promise<void> {
+  async switchTo(handle: BrowserSessionHandle, mode: "workspace" | "panel-focus" = "workspace"): Promise<void> {
     await this.openNavigation();
     const id = this.ids.get(handle);
     assert(id, "Unknown session handle");
     await this.panel().locator(`[data-session-id="${id}"]`).getByRole("button", { name: /^Open / }).click();
-    await this.shouldBeSelected(handle);
+    if (mode === "panel-focus") {
+      await expect(this.page.getByRole("complementary", { name: "Side panel" })).toHaveAttribute("data-expanded", "true");
+    } else {
+      await this.shouldBeSelected(handle);
+      await this.closePhoneNavigation();
+    }
     this.selectedSessionId = id;
-    await this.closePhoneNavigation();
   }
   async changeLiveTitleWhileCatalogueIsStale(title: string): Promise<void> {
     this.world.pauseCatalogueScans();

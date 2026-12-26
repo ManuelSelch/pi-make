@@ -1,0 +1,19 @@
+{
+  "label": "Header icons",
+  "revision": "5",
+  "status": "approved",
+  "approvedVariant": "panel-focus",
+  "variants": [
+    { "value": "panel-local", "label": "A — Expand in panel" },
+    { "value": "directional", "label": "B — Directional icons" },
+    { "value": "labeled", "label": "C — Name the next layout" },
+    { "value": "panel-focus", "label": "D — Panel focus" },
+    { "value": "current", "label": "Current layout" }
+  ],
+  "states": [
+    { "value": "split", "label": "Split view" },
+    { "value": "hidden", "label": "Panel hidden" },
+    { "value": "expanded", "label": "Panel expanded" }
+  ],
+  "toggles": []
+}

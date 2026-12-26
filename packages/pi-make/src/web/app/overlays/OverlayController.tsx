@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useMemo, useReducer, useEffect,
 import { useMediaQuery } from "@mantine/hooks";
 import { useWorkspaceNavigation } from "./WorkspaceNavigationContext.js";
 import { usePluginCommandRefreshers, usePluginOverlayOpen } from "../plugins/PluginProvider.js";
+import { useSidePanel } from "../plugins/SidePanelProvider.js";
 
 export type OverlayName = "projects" | "quickOpen";
 
@@ -80,6 +81,7 @@ interface OverlayControllerValue {
 const OverlayContext = createContext<OverlayControllerValue | undefined>(undefined);
 
 export function OverlayController({ children }: { children: ReactNode }) {
+  const { expanded: panelFocused } = useSidePanel();
   const blocking = usePluginOverlayOpen();
   const navigation = useWorkspaceNavigation();
   const [state, dispatch] = useReducer(reduce, initialState, state => ({ ...state, settings: atSettingsRoute() }));
@@ -128,8 +130,9 @@ export function OverlayController({ children }: { children: ReactNode }) {
   }, [enterSettings]);
 
   const desktop = useMediaQuery("(min-width: 640px)", undefined, { getInitialValueInEffect: false });
+  const projectsVisible = state.projects && !panelFocused;
   const value = useMemo<OverlayControllerValue>(() => ({
-    state: { projects: state.projects, settings: state.settings, quickOpen: state.quickOpen },
+    state: { projects: projectsVisible, settings: state.settings, quickOpen: state.quickOpen },
     settingsOrigin: state.settingsOrigin,
     resumeQuickOpen: state.resumeQuickOpen,
     quickOpenQuery: state.quickOpenQuery,
@@ -140,12 +143,12 @@ export function OverlayController({ children }: { children: ReactNode }) {
     backFromSettings: () => leaveSettings("back"),
     dismissSettings: () => leaveSettings("dismiss"),
     projectsPresentation: desktop ? "sidebar" : "drawer",
-    anyOpen: (!desktop && state.projects) || blocking || state.settings || state.quickOpen,
+    anyOpen: (!desktop && projectsVisible) || blocking || state.settings || state.quickOpen,
     open: name => dispatch({ type: "open", name }),
     close: name => dispatch({ type: "close", name }),
     toggle: name => dispatch({ type: "toggle", name }),
     closeAll: () => { leaveSettings("dismiss"); dispatch({ type: "closeAll" }); },
-  }), [state, desktop, blocking, enterSettings, leaveSettings]);
+  }), [state, projectsVisible, desktop, blocking, enterSettings, leaveSettings]);
 
   return <OverlayContext.Provider value={value}>{children}</OverlayContext.Provider>;
 }

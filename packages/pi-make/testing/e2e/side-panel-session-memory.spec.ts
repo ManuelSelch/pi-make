@@ -71,14 +71,19 @@ test("keeps Home separate and restores a session's expanded sidebar", async () =
   await app.panel.expand();
   await app.panel.shouldBeExpanded();
 
+  // Use the quick switcher to leave the workspace without resetting its panel mode.
+  await app.sessions.create({ responses: [] });
   await app.inbox.closeView();
   await app.panel.shouldBeClosed();
   await app.panel.toggle();
 
-  await app.sessions.switchTo(session);
+  await app.sessions.switchTo(session, "panel-focus");
   await app.panel.shouldSelect("Files");
   await app.panel.shouldBeExpanded();
 
+  await app.panel.restore();
+  await app.panel.shouldBeSplit();
+  await app.sessions.shouldBeSelected(session);
   await app.inbox.closeView();
   await app.home.shouldBeVisible();
   await app.panel.toggle();

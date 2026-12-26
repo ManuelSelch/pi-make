@@ -230,8 +230,12 @@ it("expands and restores any contributed panel without remounting its state",()=
   fireEvent.click(screen.getByRole("button",{name:"Expand side panel"}));
 
   expect(screen.queryByRole("button",{name:"Toggle side panel"})).toBeNull();
-  expect(screen.getByRole("button",{name:"Restore split view"})).toBe(document.activeElement);
-  expect(screen.getByRole("complementary").getAttribute("data-expanded")).toBe("true");
+  const restore = screen.getByRole("button",{name:"Restore split view"});
+  const panel = screen.getByRole("complementary");
+  expect(panel.contains(restore)).toBe(true);
+  expect(restore.textContent).toBe("");
+  expect(restore).toBe(document.activeElement);
+  expect(panel.getAttribute("data-expanded")).toBe("true");
   expect(screen.getByRole("textbox",{name:"Panel draft"})).toBe(draft);
 
   fireEvent.click(screen.getByRole("button",{name:"Restore split view"}));
