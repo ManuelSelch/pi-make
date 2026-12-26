@@ -7,7 +7,7 @@ import type { RemoteContractImplementation } from "@manuelselch/pi-sdk/plugins";
 
 async function handlers(service:GitService) {
   const provide = vi.fn();
-  await createDiffViewerHost(service).setup({provide,onCleanup:vi.fn(),signal:new AbortController().signal});
+  await createDiffViewerHost(service).setup({provide,consume:vi.fn(),onCleanup:vi.fn(),signal:new AbortController().signal});
   expect(provide.mock.calls[0]?.[0]).toBe(diffViewerContract);
   return provide.mock.calls[0]?.[1] as RemoteContractImplementation<typeof diffViewerContract>;
 }

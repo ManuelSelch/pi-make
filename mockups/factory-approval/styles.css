@@ -1,0 +1,25 @@
+/* Approval uses the existing Factory rail and adds only one checkpoint. */
+.worker { padding: 6px 12px; }
+.approval-meta { color: var(--muted); font-size: 12px; }
+.approval-pass { color: var(--mint); display: inline-flex; gap: 5px; align-items: center; margin-inline-start: auto; }
+.approval-patch { overflow: auto; margin: 14px 0; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; font-size: 12px; }
+.approval-patch > strong { display: block; padding: 8px 10px; border-bottom: 1px solid var(--line); font: 12px ui-monospace, monospace; }
+.approval-patch pre { margin: 0; padding: 9px 10px; }
+.approval-patch ins, .approval-patch del { text-decoration: none; }
+.approval-patch ins { color: var(--mint); }
+.approval-patch del { color: #ffafb6; }
+.settings-target { color: var(--muted); margin: 0 0 12px; font-size: 13px; }
+.settings-saved { font-size: 12px; color: var(--mint); }
+.approval-steps { grid-template-columns: repeat(8, minmax(0, 1fr)); }
+.approval-retries { grid-template-columns: repeat(7, minmax(0, 1fr)); padding-inline: calc(100% / 16); }
+.approval-retries .ci-return { grid-column: 2 / 7; }
+@container (max-width: 470px) {
+  .approval-steps { grid-template-columns: 1fr; }
+  .approval-steps li { grid-template-columns: 19px 1fr; justify-items: start; align-items: center; gap: 7px; padding: 2px 0; text-align: left; }
+  .approval-steps li:not(:last-child)::after { transform: none; right: auto; top: auto; bottom: -1px; left: 9px; width: 1px; height: 2px; }
+  .approval-retries { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 6px 0 0; }
+  .approval-retries .return-path { margin: 0; min-height: 0; border: 0; }
+  .approval-retries .return-path::before { display: none; }
+  .approval-retries .return-label { top: 0; }
+  .approval-retries .return-destination { position: static; width: auto; height: auto; overflow: visible; clip-path: none; }
+}

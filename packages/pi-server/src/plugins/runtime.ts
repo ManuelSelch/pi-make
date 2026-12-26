@@ -1,6 +1,6 @@
 import { definePlugin, type HostPluginContext, type PluginCleanup, type Plugin } from "@manuelselch/pi-sdk/plugins";
 import type { RemoteContract, RemoteContractClient } from "@manuelselch/pi-sdk/plugins";
-import { createProvider, type Provider } from "./router.js";
+import { createContractClient, createProvider, type Provider } from "./router.js";
 
 export interface PluginRuntime {
   start(): Promise<void>;
@@ -61,6 +61,12 @@ export function createPluginRuntime(definitions: readonly Plugin[]): PluginRunti
         if (providers.has(contract.id)) throw new Error(`Duplicate provider: ${contract.id}`);
 
         providers.set(contract.id, createProvider(declared, implementation));
+      },
+      consume(contract) {
+        assertAlive();
+        const declared = plugin.requires?.some(item => item.id === contract.id && item.version === contract.version);
+        if (!declared) throw new Error(`Required contract is not declared: ${contract.id}`);
+        return createContractClient(contract, () => activation.controller.signal.aborted ? undefined : providers.get(contract.id));
       },
       onCleanup(release) {
         assertAlive();

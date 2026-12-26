@@ -22,10 +22,10 @@ async function setup() {
   await writeFile(pipelineModule, 'export class Pipeline { constructor(readonly root: string) {} async run() { return [{suite:"unit", outcome:"passed"}]; } }');
   const config: Config = { repository, stateFile: join(root, "state.json"), worktrees: join(root, "worktrees"), pipelineModule,
     remote: "origin", branch: "main", githubRepository: "test/repo", ciWorkflow: "ci.yml", kaneoProjectId: "test", factoryAssigneeId: "factory", reviewerId: "reviewer",
-    statuses: { todo: "todo", progress: "doing", review: "review", done: "done" }, kaneoUrl: "https://example.test", kaneoTokenFile: join(root, "token"),
+    statuses: { todo: "todo", progress: "doing", review: "review", done: "done" },
     pollMs: 2000, repairLimit: 2, ciTimeoutMs: 60000,
   };
-  const commands = createCommands(config, new AbortController().signal);
+  const commands = createCommands(config, new AbortController().signal, async () => {});
   const item: Run = { id: "task", ticket: "T-1", title: "Test", step: "merge", since: 0, attempts: 0 };
   return { root, repository, remote, git, raw, commands, item };
 }

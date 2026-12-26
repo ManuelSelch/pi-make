@@ -194,6 +194,8 @@ export interface PluginSessionArchiveOption {
 export interface PluginUI<View = unknown> {
   Provider(props: PluginUIProviderProps<View>): View;
   readonly commands?: readonly PluginCommandDefinition[];
+  /** A plugin-owned form opened from its row in Settings → Plugins. */
+  Settings?(props: { onClose(): void }): View;
   /** Refresh contextual command availability when the shell opens its quickswitcher. */
   useRefreshCommands?(): () => void;
   readonly widgetLinkActions?: readonly PluginWidgetLinkAction<View>[];

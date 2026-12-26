@@ -1,31 +1,112 @@
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { homedir } from "node:os";
+import { basename, isAbsolute, join } from "node:path";
+import { promisify } from "node:util";
 import { z } from "zod";
+import { parse } from "yaml";
+import { writePrivateJson } from "./state.js";
 
+const exec = promisify(execFile);
 const absolute = z.string().refine(isAbsolute);
-const name = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/);
-const schema = z.object({
-  repository: absolute, stateFile: absolute, worktrees: absolute, pipelineModule: absolute,
-  remote: name.default("origin"), branch: name.default("main"),
-  githubRepository: z.string().regex(/^[\w.-]+\/[\w.-]+$/), ciWorkflow: name,
-  kaneoProjectId: z.string().min(1), factoryAssigneeId: z.string().min(1), reviewerId: z.string().min(1),
-  statuses: z.object({ todo: z.string(), progress: z.string(), review: z.string(), done: z.string() })
-    .default({ todo: "to-do", progress: "in-progress", review: "in-review", done: "done" }),
-  kaneoUrl: z.string().url(), kaneoTokenFile: absolute,
-  pollMs: z.number().int().min(1_000).max(300_000).default(15_000),
-  repairLimit: z.number().int().min(0).max(5).default(2),
-  ciTimeoutMs: z.number().int().min(60_000).default(3_600_000),
-}).superRefine((config, ctx) => {
-  if (new Set(Object.values(config.statuses)).size !== 4 || config.reviewerId === config.factoryAssigneeId)
-    ctx.addIssue({ code: "custom", message: "Use separate state slugs and distinct factory/reviewer accounts." });
+const scope = z.object({ instance: z.string(), repository: absolute, workspaceId: z.string().min(1), projectId: z.string().min(1) });
+const targetSchema = z.object({
+  repository: absolute, branch: z.string().regex(/^[\w][\w./-]*$/), githubRepository: z.string().regex(/^[\w.-]+\/[\w.-]+$/), ciWorkflow: z.string().min(1),
 });
-export type Config = z.infer<typeof schema>;
+export const homeSetupSchema = z.object({
+  target: targetSchema, scope, account: z.string().min(1), reviewerId: z.string().min(1),
+  statuses: z.object({ todo: z.string(), progress: z.string(), review: z.string(), done: z.string() }),
+});
+export type HomeSetup = z.infer<typeof homeSetupSchema>;
+export type Config = z.infer<typeof targetSchema> & {
+  stateFile: string; worktrees: string; pipelineModule: string; remote: string; kaneoProjectId: string;
+  factoryAssigneeId: string; reviewerId: string; statuses: HomeSetup["statuses"];
+  pollMs: number; repairLimit: number; ciTimeoutMs: number;
+};
 
-export async function loadConfig(path: string) {
-  const config = schema.parse(JSON.parse(await readFile(resolve(path), "utf8")));
-  config.repository = await realpath(config.repository);
-  config.pipelineModule = await realpath(config.pipelineModule);
-  const binding = createHash("sha256").update(JSON.stringify(config)).digest("hex");
-  return { config, binding };
+const git = async (path: string, ...args: string[]) => (await exec("git", args, {
+  cwd: path, timeout: 15_000, maxBuffer: 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+})).stdout.trim();
+const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+
+export function canonicalGitHubRemote(url: string) {
+  const match = /^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url);
+  return match?.[1]?.toLowerCase();
+}
+
+export function selectCiWorkflow(files: { path: string; source: string }[], branch: string) {
+  const triggers = (value: unknown) => {
+    if (value === "push" || Array.isArray(value) && value.includes("push")) return true;
+    if (!value || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, "push")) return false;
+    const push = (value as Record<string, unknown>).push;
+    if (push === null) return true;
+    const filters = z.object({
+      branches: z.array(z.string()).optional(), "branches-ignore": z.array(z.string()).optional(),
+      tags: z.array(z.string()).optional(), "tags-ignore": z.array(z.string()).optional(),
+      paths: z.array(z.string()).optional(), "paths-ignore": z.array(z.string()).optional(),
+    }).parse(push);
+    if (!filters.branches && !filters["branches-ignore"] && (filters.tags || filters["tags-ignore"])) return false;
+    for (const list of [filters.branches, filters["branches-ignore"]]) {
+      if (list?.some(pattern => pattern !== "**" && /[?!*+\[\]\\]/.test(pattern)))
+        throw new Error("Push CI branch patterns are ambiguous.");
+    }
+    if (filters.branches && !filters.branches.some(name => name === branch || name === "**")) return false;
+    if (filters["branches-ignore"]?.some(name => name === branch || name === "**")) return false;
+    if (filters.paths || filters["paths-ignore"]) throw new Error("Path-filtered push CI cannot be verified automatically.");
+    return true;
+  };
+  const candidates = files.filter(file => triggers((parse(file.source) as { on?: unknown } | null)?.on));
+  if (candidates.length !== 1) throw new Error("Expected exactly one push workflow for the default branch.");
+  return basename(candidates[0]!.path);
+}
+
+export async function inspectRepository(projectPath: string) {
+  const listing = await git(projectPath, "worktree", "list", "--porcelain", "-z");
+  const entry = listing.split("\0")[0];
+  if (!entry?.startsWith("worktree ")) throw new Error("Open a Git worktree to configure Factory.");
+  const repository = await realpath(entry.slice("worktree ".length));
+  const remote = canonicalGitHubRemote(await git(repository, "remote", "get-url", "origin"));
+  const push = canonicalGitHubRemote(await git(repository, "remote", "get-url", "--push", "origin"));
+  if (!remote || remote !== push) throw new Error("Factory needs the same GitHub origin for fetch and push.");
+  return { repository, remote };
+}
+export async function discoverTarget(projectPath: string) {
+  const { repository, remote } = await inspectRepository(projectPath);
+  const head = await git(repository, "ls-remote", "--symref", "origin", "HEAD");
+  const branch = /^ref: refs\/heads\/([\w./-]+)\s+HEAD$/m.exec(head)?.[1];
+  if (!branch || branch.startsWith("-")) throw new Error("Could not identify the GitHub default branch.");
+  await git(repository, "check-ref-format", `refs/heads/${branch}`);
+  const scratch = `refs/software-factory/discovery/${digest(remote).slice(0, 20)}`;
+  await git(repository, "fetch", "--no-tags", "--", "origin", `+refs/heads/${branch}:${scratch}`);
+  const names = (await git(repository, "ls-tree", "-r", "--name-only", scratch, "--", ".github/workflows"))
+    .split("\n").filter(name => /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(name));
+  const workflows = await Promise.all(names.map(async path => ({ path, source: await git(repository, "show", `${scratch}:${path}`) })));
+  return { repository, branch, githubRepository: remote, ciWorkflow: selectCiWorkflow(workflows, branch) };
+}
+
+export function homePaths(agentDirectory = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent")) {
+  const directory = join(agentDirectory, "pi-chat", "software-factory");
+  const settings = join(directory, "setup.json");
+  return {
+    async read() {
+      const raw = await readFile(settings, "utf8").catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      return raw === undefined ? undefined : homeSetupSchema.parse(JSON.parse(raw));
+    },
+    async save(value: HomeSetup) { await writePrivateJson(settings, JSON.stringify(homeSetupSchema.parse(value))); },
+    async runtime(setup: HomeSetup) {
+      const binding = digest(JSON.stringify(homeSetupSchema.parse(setup)));
+      const repo = digest(setup.scope.repository).slice(0, 24);
+      const pipelineModule = await realpath(join(agentDirectory, "extensions", "pipeline", "core", "pipeline.ts"));
+      const config: Config = {
+        ...setup.target, stateFile: join(directory, `${binding}.json`), worktrees: join(directory, "worktrees", repo), pipelineModule,
+        remote: "origin", kaneoProjectId: setup.scope.projectId, factoryAssigneeId: setup.account, reviewerId: setup.reviewerId, statuses: setup.statuses,
+        pollMs: 15_000, repairLimit: 2, ciTimeoutMs: 3_600_000,
+      };
+      return { config, binding };
+    },
+  };
 }

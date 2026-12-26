@@ -1,9 +1,9 @@
-import { ActionIcon, Anchor, Group, Paper, Stack, Text, Title } from "@mantine/core";
+import { ActionIcon, Anchor, Button, Group, Paper, Stack, Text, Title } from "@mantine/core";
 import { IconArrowBackUp, IconArrowUpRight, IconCheck, IconCircle, IconClock, IconGitBranch, IconList, IconRobot } from "@tabler/icons-react";
 import { phases, type Board } from "../contract.js";
 
 type Run = Board["active"][number];
-type Props = { board: Board; openSession?(run: Run): void };
+type Props = { board: Board; openSession?(run: Run): void; openReview?(id: string): void };
 const statusText = { unconfigured: "Configure the factory on this server.", "other-repo": "This repository isn’t configured for the factory.", unavailable: "The factory could not check for work.", ready: "" };
 const duration = (since: number) => {
   const seconds = Math.max(0, Math.floor((Date.now() - since) / 1000));
@@ -38,7 +38,7 @@ function Loop({ run }: { run: Run }) {
   </div>;
 }
 
-function RunCard({ run, openSession }: { run: Run; openSession?: Props["openSession"] }) {
+function RunCard({ run, openSession, openReview }: { run: Run; openSession?: Props["openSession"]; openReview?: Props["openReview"] }) {
   const canOpen = openSession && (run.sessionId || run.sessionPath);
   const review = run.issue === "review";
   return <Paper p="sm" withBorder bg="var(--sf-card)">
@@ -49,14 +49,16 @@ function RunCard({ run, openSession }: { run: Run; openSession?: Props["openSess
     <Text fw={650}>{run.title}</Text>
     <Group gap={5} c="dimmed" mt={4}><IconClock size={13} aria-hidden="true"/><Text size="xs">{duration(run.since)} in this state</Text></Group>
     <Loop run={run}/>
-    {review && <Text c="orange" size="xs">{run.reason ?? "Manual review needed."}</Text>}
+    {(review || run.reason) && <Text c="orange" size="xs">{run.reason ?? "Manual review needed."}</Text>}
+    {run.issue === "approval" && openReview && <Button size="compact-sm" variant="light" onClick={() => openReview(run.id)}>Review changes</Button>}
     {run.issue === "merge" && <Text c="orange" size="xs">Resolving merge conflicts before fresh local checks.</Text>}
     {run.ciUrl && run.issue !== "question" && <Anchor href={run.ciUrl} size="xs" target="_blank" rel="noopener noreferrer">CI run</Anchor>}
   </Paper>;
 }
-export function FactoryBoard({ board, openSession }: Props) {
-  const inFlight = board.active.filter(run => run.issue !== "question" && run.issue !== "review");
-  const needsYou = board.active.filter(run => run.issue === "question" || run.issue === "review");
+export function FactoryBoard({ board, openSession, openReview }: Props) {
+  const needsAttention = (run: Run) => run.issue === "question" || run.issue === "review" || run.issue === "approval";
+  const inFlight = board.active.filter(run => !needsAttention(run));
+  const needsYou = board.active.filter(needsAttention);
   return <section className="sf-panel h-full min-h-0 overflow-auto px-4 pb-8 pt-5" aria-label="Software Factory">
     <Group justify="space-between" align="start" mb="lg">
       <Stack gap={3}><Title order={2} size="h3">Factory</Title>
@@ -72,7 +74,7 @@ export function FactoryBoard({ board, openSession }: Props) {
       </Stack>
       {!!needsYou.length && <Stack gap="xs">
         <Title order={3} size="sm">Needs attention</Title>
-        {needsYou.map(run => <RunCard key={run.id} run={run} openSession={openSession}/>)}
+        {needsYou.map(run => <RunCard key={run.id} run={run} openSession={openSession} openReview={openReview}/>)}
       </Stack>}
       <Stack gap="xs">
         <Group gap={6}><IconList size={16} aria-hidden="true"/><Title order={3} size="sm">Queue</Title><Text size="xs" c="dimmed">{board.queue.length}</Text></Group>

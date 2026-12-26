@@ -23,6 +23,17 @@ test("question state moves the active dot above Implementing and links only to t
   expect(openSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "pi-session" }));
 });
 
+test("a checked candidate waits in Approval and asks to open its review", () => {
+  const openReview = vi.fn();
+  render(<MantineProvider env="test"><FactoryBoard board={board([{ ...run, phase: "Approval", issue: "approval" }])} openReview={openReview}/></MantineProvider>);
+  const steps = within(screen.getByRole("list", { name: "Run progress" }));
+  expect(steps.getByText("Approval").closest('[aria-current="step"]')).not.toBeNull();
+  expect(screen.getByText("Worker idle")).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  expect(openReview).toHaveBeenCalledWith("one");
+  expect(screen.queryByRole("button", { name: "Approve push" })).toBeNull();
+});
+
 test("local retry uses the graph, not a local-log button or duplicate state label", () => {
   render(<MantineProvider env="test"><FactoryBoard board={board([{ ...run, issue: "local" }])}/></MantineProvider>);
   expect(screen.getByText("Local checks fail").closest('[data-active="true"]')).not.toBeNull();

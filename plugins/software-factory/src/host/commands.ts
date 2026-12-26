@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { lstat, mkdir, realpath } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
-import type { Config } from "./config.js";
+import { canonicalGitHubRemote, type Config } from "./config.js";
 import type { Ports } from "./coordinator.js";
 import type { Run } from "./state.js";
 
@@ -30,7 +31,7 @@ for (const result of results) if (result.outcome !== 'passed' && result.logPath)
 process.stdout.write(JSON.stringify(results));
 `;
 
-export function createCommands(config: Config, signal: AbortSignal) {
+export function createCommands(config: Config, signal: AbortSignal, verifyTarget?: () => Promise<void>) {
   const remoteRef = `refs/software-factory/${digest(`${config.remote}\0${config.branch}`).slice(0, 20)}`;
   const branch = (id: string) => `software-factory/${digest(`${config.kaneoProjectId}\0${id}`).slice(0, 20)}`;
   const run = async (command: string, args: string[], cwd: string, timeout = 60_000) => (await exec(command, args, {
@@ -38,7 +39,16 @@ export function createCommands(config: Config, signal: AbortSignal) {
   })).stdout.trim();
   const git = (cwd: string, ...args: string[]) => run("git", ["-c", "core.hooksPath=/dev/null", ...args], cwd);
   const gitCommon = async (path: string) => realpath(await git(path, "rev-parse", "--path-format=absolute", "--git-common-dir"));
+  async function verifyRemote() {
+    if (verifyTarget) return verifyTarget();
+    const [remote, push] = await Promise.all([
+      git(config.repository, "remote", "get-url", config.remote),
+      git(config.repository, "remote", "get-url", "--push", config.remote),
+    ]);
+    if ([remote, push].some(url => canonicalGitHubRemote(url) !== config.githubRepository)) throw new Error("The configured GitHub origin changed.");
+  }
   async function fetchBase() {
+    await verifyRemote();
     await git(config.repository, "fetch", "--no-tags", "--", config.remote, `+refs/heads/${config.branch}:${remoteRef}`);
     return sha.parse(await git(config.repository, "rev-parse", remoteRef));
   }
@@ -49,11 +59,13 @@ export function createCommands(config: Config, signal: AbortSignal) {
     });
   }
   async function conflicts(path: string) { return (await git(path, "ls-files", "--unmerged")) !== ""; }
-  async function assertCandidate(path: string, candidate: NonNullable<Run["candidate"]>) {
-    if (await git(path, "rev-parse", "HEAD") !== candidate.sha || await git(path, "status", "--porcelain"))
-      throw new Error("Factory candidate changed after it was sealed.");
+  async function currentCandidate(path: string, candidate: NonNullable<Run["candidate"]>) {
+    return await git(path, "rev-parse", "HEAD") === candidate.sha && !await git(path, "status", "--porcelain");
   }
-  const ports: Pick<Ports, "checkout" | "prepareCiRepair" | "integrate" | "check" | "push" | "ci"> = {
+  async function assertCandidate(path: string, candidate: NonNullable<Run["candidate"]>) {
+    if (!await currentCandidate(path, candidate)) throw new Error("Factory candidate changed after it was sealed.");
+  }
+  const ports: Pick<Ports, "checkout" | "prepareCiRepair" | "integrate" | "check" | "inspect" | "push" | "ci"> = {
     async checkout(item) {
       const name = branch(item.id);
       const path = join(config.worktrees, name.slice("software-factory/".length));
@@ -97,7 +109,8 @@ export function createCommands(config: Config, signal: AbortSignal) {
     async check(path, candidate) {
       await assertCandidate(path, candidate);
       // Fail closed on modified pipeline definitions, even if an old approval exists for the new contents.
-      if (await git(path, "diff", "--name-only", candidate.base, candidate.sha, "--", ".pi/pipeline.yaml")) throw new Error("Pipeline definition changed.");
+      if (await git(path, "diff", "--name-only", candidate.base, candidate.sha, "--", ".pi/pipeline.yaml", ".github/workflows"))
+        throw new Error("Pipeline or GitHub Actions definition changed.");
       const raw = await run(process.execPath, ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e", pipelineRunner, config.pipelineModule], path, 1_800_000);
       const results = z.array(pipelineResult).min(1).parse(JSON.parse(raw));
       await assertCandidate(path, candidate);
@@ -105,18 +118,37 @@ export function createCommands(config: Config, signal: AbortSignal) {
       const failed = results.filter(result => result.outcome !== "passed");
       return { ok: !failed.length, detail: failed.map(result => `${result.suite}${result.job ? `/${result.job}` : ""}: ${result.outcome}\n${result.excerpt ?? ""}`).join("\n").slice(-6500) };
     },
+    async inspect(path, candidate) {
+      if (await fetchBase() !== candidate.base || !await currentCandidate(path, candidate)) return null;
+      const patch = await git(path, "--no-pager", "diff", "--no-ext-diff", "--no-textconv", "--binary", candidate.base, candidate.sha, "--");
+      if (Buffer.byteLength(patch) > 160_000) throw new Error("The full review diff exceeds the Factory limit.");
+      return patch;
+    },
     async push(path, candidate) {
       const current = await fetchBase();
       if (await ancestor(candidate.sha, current, path)) return "accepted";
-      if (current !== candidate.base) return "moved";
-      await assertCandidate(path, candidate);
-      try { await git(path, "push", "--", config.remote, `${candidate.sha}:refs/heads/${config.branch}`); }
-      catch (error) {
+      if (current !== candidate.base || !await currentCandidate(path, candidate)) return "moved";
+      if (!await ancestor(candidate.base, candidate.sha, path)) throw new Error("An approved push must fast-forward the verified remote base.");
+      const hooks = await mkdtemp(join(tmpdir(), "factory-push-"));
+      const target = `refs/heads/${config.branch}`;
+      try {
+        // Git supplies the advertised remote SHA to the local hook. Reject even an otherwise
+        // fast-forward push if it would replace a base other than the one the reviewer saw.
+        const hook = [
+          "#!/bin/sh", "IFS=' ' read -r local_ref local_sha remote_ref remote_sha || exit 1",
+          `[ "$local_sha" = '${sha.parse(candidate.sha)}' ] && [ "$remote_sha" = '${sha.parse(candidate.base)}' ] || exit 1`,
+          `[ "$remote_ref" = '${target}' ] || exit 1`,
+          "if IFS=' ' read -r extra; then exit 1; fi", "exit 0",
+        ].join("\n") + "\n";
+        await writeFile(join(hooks, "pre-push"), hook, { mode: 0o700 });
+        await verifyRemote();
+        await run("git", ["-c", `core.hooksPath=${hooks}`, "push", "--", config.remote, `${candidate.sha}:${target}`], path);
+      } catch (error) {
         const latest = await fetchBase();
         if (await ancestor(candidate.sha, latest, path)) return "accepted";
         if (latest !== current) return "moved";
         throw error;
-      }
+      } finally { await rm(hooks, { recursive: true, force: true }); }
       return "accepted";
     },
     async ci(commit) {
@@ -125,7 +157,7 @@ export function createCommands(config: Config, signal: AbortSignal) {
       const match = ciResult.parse(JSON.parse(json)).filter(result => result.headSha === commit).sort((a, b) => b.databaseId - a.databaseId)[0];
       if (!match) return { outcome: "waiting" };
       const url = new URL(match.url);
-      if (url.origin !== "https://github.com" || !url.pathname.startsWith(`/${config.githubRepository}/actions/runs/`)) throw new Error("Unexpected CI origin or repository.");
+      if (url.origin !== "https://github.com" || !url.pathname.toLowerCase().startsWith(`/${config.githubRepository.toLowerCase()}/actions/runs/`)) throw new Error("Unexpected CI origin or repository.");
       if (match.status !== "completed") return { outcome: "waiting", url: url.href };
       if (match.conclusion !== "failure") return { url: url.href, outcome: match.conclusion === "success" ? "green" : "unavailable" };
       const detail = await run("gh", ["run", "view", String(match.databaseId), "--repo", config.githubRepository, "--log-failed"], config.repository)

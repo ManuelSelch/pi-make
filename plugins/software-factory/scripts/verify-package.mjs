@@ -5,5 +5,5 @@ assert.equal(host.factoryContract.id, "software-factory");
 assert.equal(typeof host.createFactoryPlugin, "function");
 assert.equal(web.factoryPlugin.id, "software-factory");
 assert.equal("createFactoryPlugin" in web, false);
-assert.deepEqual(Object.keys(host.factoryContract.methods), ["board"]);
+assert.deepEqual(Object.keys(host.factoryContract.methods), ["board", "settings", "configure", "review", "approve", "request-changes"]);
 console.log("Verified Software Factory host, web and board contract.");
