@@ -1,6 +1,7 @@
 # Header icons
 
-- Revision 5, in review. No variant approved.
+- Revision 5: Variant D (Panel focus) approved. Other variants remain unapproved.
+- Approval: user replied “approved” in chat to the revision 5 review. Reference source: this folder’s revision 5 mockup.
 - Keep Sessions, Later, Archive, Close view, Toggle side panel, and Expand/Restore. Move the status indicator and Close view beside the session title in all proposals.
 - A: Show/Hide stays in the same header slot in all three layouts, highlighted whenever the panel is visible. Hiding from expanded returns to chat; reopening starts in split view. Expand/Restore lives in the Files/Previews toolbar.
 - B: Keep both controls in the global header. Use a horizontal expansion arrow and a split-layout glyph instead of fullscreen corners.
