@@ -100,23 +100,26 @@ export class BrowserPanelDriver {
     const panel = this.page.getByRole("complementary",{name:"Side panel"});
     await expect(panel).toHaveAttribute("data-expanded","true");
     await expect(this.page.getByRole("button",{name:"Toggle side panel"})).toHaveCount(0);
-    await expect(this.page.getByRole("button",{name:"Restore split view"})).toBeFocused();
+    await expect(this.page.getByRole("banner")).toHaveCount(0);
+    await expect(panel.getByRole("button",{name:"Restore split view"})).toBeFocused();
     await expect(this.page.getByRole("main",{includeHidden:true})).toHaveAttribute("inert","");
     await expect(this.page.getByRole("textbox",{name:"Message Pi",includeHidden:true})).toBeHidden();
     const box = await panel.boundingBox();
     expect(box).not.toBeNull();
     const viewport = this.page.viewportSize()!;
-    expect(box!.width).toBeCloseTo(viewport.width-box!.x,0);
-    expect(box!.y).toBeCloseTo(58,0);
-    expect(box!.height).toBeCloseTo(viewport.height-58,0);
+    expect(box!.x).toBeCloseTo(0,0);
+    expect(box!.y).toBeCloseTo(0,0);
+    expect(box!.width).toBeCloseTo(viewport.width,0);
+    expect(box!.height).toBeCloseTo(viewport.height,0);
     await expect(panel.getByRole("tablist")).toHaveCount(1);
     await expect(panel.getByRole("tab", {name:"Changes",exact:true})).toBeVisible();
     await expect(panel.getByRole("tab", {name:"Files",exact:true})).toBeVisible();
+    await expect(panel.getByRole("tab", {name:"Files",exact:true})).toHaveText("");
   }
   async shouldBeSplit() {
     await expect(this.page.getByRole("complementary",{name:"Side panel"})).toHaveAttribute("data-expanded","false");
     await expect(this.page.getByRole("button",{name:"Toggle side panel"})).toBeVisible();
-    await expect(this.page.getByRole("button",{name:"Expand side panel"})).toBeFocused();
+    await expect(this.page.getByRole("banner").getByRole("button",{name:"Expand side panel"})).toBeFocused();
     await expect(this.page.getByRole("textbox",{name:"Message Pi",exact:true})).toBeVisible();
   }
 }

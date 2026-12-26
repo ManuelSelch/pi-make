@@ -20,7 +20,8 @@
   min-width: 0;
   overflow: hidden;
 }
-.headerStatus { flex-shrink: 0; font-size: var(--mantine-font-size-xs); color: var(--mantine-color-dimmed); }
+.headerContext { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
+.closeView { flex-shrink: 0; }
 .headerActions { display: flex; align-items: center; flex-shrink: 0; gap: 4px; }
 .headerActions > * { flex-shrink: 0; }
 .actions {

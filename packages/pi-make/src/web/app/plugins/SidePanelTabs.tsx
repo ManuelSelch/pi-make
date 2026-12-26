@@ -6,6 +6,7 @@ interface PanelTab {
   key: string;
   label: string;
   path?: string;
+  iconOnly?: boolean;
   preview?: boolean;
   manualActivation?: boolean;
   indicator?: { tone: "neutral" | "busy" | "success" | "error"; label: string };
@@ -67,7 +68,7 @@ export function SidePanelTabs({ id, tabs, active, launcher, leading, children }:
             onClick={tab.select} onKeyDown={event => navigate(event, index)} onDoubleClick={tab.keep}
             className="flex h-9 items-center gap-1.5 px-2.5! focus-visible:-outline-offset-2!">
             <span aria-hidden="true" className="pointer-events-none flex shrink-0 items-center">{tab.icon}</span>
-            <span className={`max-w-36 truncate text-xs${tab.preview ? " italic" : ""}`}>{tab.label}</span>
+            {!tab.iconOnly && <span className={`max-w-36 truncate text-xs${tab.preview ? " italic" : ""}`}>{tab.label}</span>}
             {tab.indicator && <span aria-hidden="true" data-tone={tab.indicator.tone} className="size-1.5 shrink-0 rounded-full bg-(--mantine-color-dimmed) data-[tone=busy]:bg-(--mantine-color-yellow-6) data-[tone=success]:bg-(--mantine-color-green-6) data-[tone=error]:bg-(--mantine-color-red-6)" />}
           </UnstyledButton>
           {tab.indicator && <span className="sr-only" id={`${tabId(tab.key)}-status`}>{tab.indicator.label}</span>}
