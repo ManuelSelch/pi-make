@@ -34,13 +34,13 @@ function ResizeControl({ variant, layout, onClick }: { variant: Concept; layout:
   return <IconButton label={label} controls="side-panel" onClick={onClick}><Glyph size={19} /></IconButton>;
 }
 
-function SidePanel({ layout, resize }: { layout: Layout; resize?: ReactNode }) {
+function SidePanel({ layout, resize, textOnly }: { layout: Layout; resize?: ReactNode; textOnly: boolean }) {
   const [active, setActive] = useState<"files" | "previews">("files");
   return <aside id="side-panel" aria-label="Side panel" className="side-panel" hidden={layout === "hidden"}>
     <div className="panel-bar" data-element="Side panel toolbar">
-      <Button variant="subtle" color="gray" size="compact-sm" leftSection={<IconFolder size={15} />}
+      <Button variant="subtle" color="gray" size="compact-sm" leftSection={textOnly ? undefined : <IconFolder size={15} />}
         className="panel-tab" aria-pressed={active === "files"} onClick={() => setActive("files")}>Files</Button>
-      <Button variant="subtle" color="gray" size="compact-sm" leftSection={<IconWorld size={15} />}
+      <Button variant="subtle" color="gray" size="compact-sm" leftSection={textOnly ? undefined : <IconWorld size={15} />}
         className="panel-tab" aria-pressed={active === "previews"} onClick={() => setActive("previews")}>Previews</Button>
       {resize && <div className="panel-resize">{resize}</div>}
     </div>
@@ -106,7 +106,7 @@ export function HeaderMockup({ variant, initialLayout }: { variant: Concept; ini
         <Button size="compact-sm" variant="subtle" color="gray" onClick={() => { changeSession("open"); setSessionsOpen(false); }}>Header icons</Button>
       </nav>
       {layout !== "expanded" && <SessionContent session={session} reopen={() => changeSession("open")} />}
-      <SidePanel layout={layout} resize={localResize ? resize : undefined} />
+      <SidePanel layout={layout} resize={localResize ? resize : undefined} textOnly={variant === "panel-focus"} />
     </div>
   </div>;
 }
