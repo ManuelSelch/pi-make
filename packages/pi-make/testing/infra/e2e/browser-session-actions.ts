@@ -11,7 +11,7 @@ export async function createSessionFromQuickSwitcher(page: Page): Promise<void> 
 
   await page.locator("body").press("Meta+o");
   const switcher = page.getByRole("dialog", { name: "Quick switcher" });
-  const search = switcher.getByRole("textbox", { name: "Search folders, worktrees, sessions and actions" });
+  const search = switcher.getByRole("textbox", { name: "Search folders, worktrees, sessions, actions and skills" });
   await expect(search).toBeFocused();
   await search.fill("/new");
   await switcher.getByRole("option", { name: /^Action: New session/ }).click();

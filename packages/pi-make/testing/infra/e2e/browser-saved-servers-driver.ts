@@ -13,7 +13,7 @@ export class BrowserSavedServersDriver {
     }, peerEndpoint);
   }
 
-  private quickOpenSearch() { return this.page.getByRole("textbox", { name: "Search folders, worktrees, sessions and actions" }); }
+  private quickOpenSearch() { return this.page.getByRole("textbox", { name: "Search folders, worktrees, sessions, actions and skills" }); }
 
   async connectToSavedServer(name: string): Promise<void> {
     await this.page.keyboard.press("ControlOrMeta+k");

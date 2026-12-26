@@ -134,7 +134,7 @@ export class BrowserInboxDriver {
   async searchHistoryFromHome(title: string): Promise<void> {
     await this.page.locator("body").press("Meta+o");
     const switcher = this.page.getByRole("dialog", { name: "Quick switcher" });
-    const search = switcher.getByRole("textbox", { name: "Search folders, worktrees, sessions and actions" });
+    const search = switcher.getByRole("textbox", { name: "Search folders, worktrees, sessions, actions and skills" });
     await search.fill(title);
     await expect(switcher.getByRole("option", { name: new RegExp(title) })).toBeVisible();
     await search.press("Escape");

@@ -3,8 +3,11 @@ import type { ProjectCatalogue, Tab, TabStatus } from "../../../../types/view-ty
 import type { SessionAction } from "../../actions/utils/session-actions.js";
 import { projectSessions } from "../../utils/session-projection.js";
 
+export type QuickOpenAction = SessionAction & { kind?: "skill" };
+export const skillPrefix = "/skill:";
+
 export interface QuickOpenItem {
-  kind: "session" | "project" | "worktree" | "projectAction" | "action";
+  kind: "session" | "project" | "worktree" | "projectAction" | "action" | "skill";
   action?: SessionAction;
   /** Session or project path; also the React key. */
   path: string;
@@ -34,7 +37,7 @@ export interface QuickOpenItem {
 }
 
 /** Sessions and checkouts share catalogue metadata; primary checkouts remain projects. */
-export function buildQuickOpenItems(catalogue: ProjectCatalogue, tabs: readonly Tab[], actions: readonly SessionAction[] = [], laterPaths: ReadonlySet<string> = new Set()): QuickOpenItem[] {
+export function buildQuickOpenItems(catalogue: ProjectCatalogue, tabs: readonly Tab[], actions: readonly QuickOpenAction[] = [], laterPaths: ReadonlySet<string> = new Set()): QuickOpenItem[] {
   const sessions: QuickOpenItem[] = [];
   const projects: QuickOpenItem[] = [];
 
@@ -76,17 +79,18 @@ export function buildQuickOpenItems(catalogue: ProjectCatalogue, tabs: readonly 
   }
 
   return [...sessions, ...projects, ...actions.map((action): QuickOpenItem => ({
-    kind: "action", action, path: action.id, title: action.name, project: action.description, modified: 0, disabled: action.disabled,
+    kind: action.kind ?? "action", action, path: action.id, title: action.name, project: action.description, modified: 0, disabled: action.disabled,
   }))];
 }
 
 export interface QuickOpenQuery {
-  kind: "session" | "project" | "worktree" | "action" | undefined;
+  kind: Exclude<QuickOpenItem["kind"], "projectAction"> | undefined;
   text: string;
 }
 
 export function parseQuickOpenQuery(query: string): QuickOpenQuery {
   const text = query.trim().toLowerCase();
+  if (text.startsWith(skillPrefix)) return { kind: "skill", text: text.slice(skillPrefix.length).trim() };
   const scopes: Record<string, NonNullable<QuickOpenQuery["kind"]>> = { "#": "project", "%": "worktree", "@": "session", "/": "action" };
   const kind = scopes[text.charAt(0)];
   return { kind, text: kind ? text.slice(1).trim() : text };

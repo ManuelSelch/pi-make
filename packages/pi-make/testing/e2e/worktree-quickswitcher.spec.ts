@@ -17,6 +17,8 @@ for (const width of [1024, 390]) {
 
     await app.quickOpen.openCommands();
     await app.quickOpen.cycleCategory();
+    await app.quickOpen.shouldHaveSearch("/skill:");
+    await app.quickOpen.cycleCategory();
     await app.quickOpen.shouldHaveSearch("");
     await app.quickOpen.openCommands();
     await app.quickOpen.typeCommand("worktree");

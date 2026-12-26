@@ -8,12 +8,12 @@ export class QuickOpenFolderPathDriver {
   constructor(private readonly page: Page, private readonly world: TestWorld) {}
 
   private input() {
-    return this.page.getByRole("textbox", { name: "Search folders, worktrees, sessions and actions" }).and(this.page.locator(":focus"));
+    return this.page.getByRole("textbox", { name: "Search folders, worktrees, sessions, actions and skills" }).and(this.page.locator(":focus"));
   }
 
   async close(): Promise<void> {
     await this.page.keyboard.press("Escape");
-    await expect(this.page.getByRole("listbox", { name: "Folders, worktrees, sessions and actions" })).not.toBeVisible();
+    await expect(this.page.getByRole("listbox", { name: "Folders, worktrees, sessions, actions and skills" })).not.toBeVisible();
   }
 
   async open(): Promise<void> {
