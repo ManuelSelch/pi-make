@@ -11,4 +11,5 @@ export function createKaneoPlugin(services: KaneoServices, options: KaneoOptions
 }
 export * from "../contract.js";
 export type { KaneoOptions } from "./api.js";
+export { createFactoryTracker } from "./factory-tracker.js";
 export { createKaneoHost, type KaneoServices } from "./host.js";

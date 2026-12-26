@@ -1,0 +1,31 @@
+// @vitest-environment jsdom
+import { MantineProvider } from "@mantine/core";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { Board } from "../../contract.js";
+import { FactoryBoard } from "../Board.js";
+
+const run = { id: "one", ticket: "TASK-1", title: "Update filters", phase: "Implementing", since: Date.now(), sessionId: "pi-session" } as const;
+const board = (active: Board["active"]): Board => ({ status: "ready", branch: "main", queue: [], recent: [], active });
+beforeEach(() => {
+  vi.stubGlobal("matchMedia", (media: string) => ({ matches: false, media, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+test("question state moves the active dot above Implementing and links only to the session", () => {
+  const openSession = vi.fn();
+  render(<MantineProvider env="test"><FactoryBoard board={board([{ ...run, issue: "question" }])} openSession={openSession}/></MantineProvider>);
+  const steps = within(screen.getByRole("list", { name: "Run progress" }));
+  expect(steps.getByText("Blocked").closest('[aria-current="step"]')).not.toBeNull();
+  expect(steps.getByText("Implementing").closest('[aria-current="step"]')).toBeNull();
+  expect(screen.queryByText("Agent question")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open session to answer" }));
+  expect(openSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "pi-session" }));
+});
+
+test("local retry uses the graph, not a local-log button or duplicate state label", () => {
+  render(<MantineProvider env="test"><FactoryBoard board={board([{ ...run, issue: "local" }])}/></MantineProvider>);
+  expect(screen.getByText("Local checks fail").closest('[data-active="true"]')).not.toBeNull();
+  expect(screen.queryByRole("button", { name: "Local log" })).toBeNull();
+  expect(screen.getAllByText("Implementing")).toHaveLength(1);
+});

@@ -1,0 +1,18 @@
+{
+  "repository": "/srv/factory/repo",
+  "stateFile": "/srv/factory/state/runs.json",
+  "worktrees": "/srv/factory/worktrees",
+  "pipelineModule": "/srv/pi-agent/extensions/pipeline/core/pipeline.ts",
+  "remote": "origin",
+  "branch": "main",
+  "githubRepository": "owner/repository",
+  "ciWorkflow": "ci.yml",
+  "kaneoUrl": "https://kaneo.example",
+  "kaneoTokenFile": "/srv/factory/secrets/kaneo-token",
+  "kaneoProjectId": "project-id",
+  "factoryAssigneeId": "factory-user-id",
+  "reviewerId": "reviewer-user-id",
+  "statuses": { "todo": "to-do", "progress": "in-progress", "review": "in-review", "done": "done" },
+  "pollMs": 15000,
+  "repairLimit": 2
+}

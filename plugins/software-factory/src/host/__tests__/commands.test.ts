@@ -1,0 +1,63 @@
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test } from "vitest";
+import { createCommands } from "../commands.js";
+import type { Config } from "../config.js";
+import type { Run } from "../state.js";
+
+async function setup() {
+  const root = await mkdtemp(join(tmpdir(), "factory-git-"));
+  const repository = join(root, "repo");
+  const remote = join(root, "bare");
+  const raw = (...args: string[]) => execFileSync("git", args, { stdio: "pipe" }).toString().trim();
+  const git = (...args: string[]) => raw("-C", repository, ...args);
+  raw("init", "--bare", remote);
+  raw("init", "-b", "main", repository);
+  git("config", "user.email", "factory@example.test"); git("config", "user.name", "Factory tester");
+  await writeFile(join(repository, "feature.txt"), "initial\n");
+  git("add", "feature.txt"); git("commit", "-m", "initial"); git("remote", "add", "origin", remote); git("push", "origin", "main");
+  const pipelineModule = join(root, "fixture.ts");
+  await writeFile(pipelineModule, 'export class Pipeline { constructor(readonly root: string) {} async run() { return [{suite:"unit", outcome:"passed"}]; } }');
+  const config: Config = { repository, stateFile: join(root, "state.json"), worktrees: join(root, "worktrees"), pipelineModule,
+    remote: "origin", branch: "main", githubRepository: "test/repo", ciWorkflow: "ci.yml", kaneoProjectId: "test", factoryAssigneeId: "factory", reviewerId: "reviewer",
+    statuses: { todo: "todo", progress: "doing", review: "review", done: "done" }, kaneoUrl: "https://example.test", kaneoTokenFile: join(root, "token"),
+    pollMs: 2000, repairLimit: 2, ciTimeoutMs: 60000,
+  };
+  const commands = createCommands(config, new AbortController().signal);
+  const item: Run = { id: "task", ticket: "T-1", title: "Test", step: "merge", since: 0, attempts: 0 };
+  return { root, repository, remote, git, raw, commands, item };
+}
+
+test("uses a separate worktree, checks the integrated SHA, and reconciles repeat push", async () => {
+  const f = await setup();
+  try {
+    const path = await f.commands.checkout(f.item);
+    expect(await f.commands.checkout(f.item)).toBe(path);
+    await writeFile(join(path, "feature.txt"), "agent edit\n");
+    const result = await f.commands.integrate(f.item);
+    if (result.kind !== "ready") throw new Error("expected integrated candidate");
+    expect(await f.commands.check(path, result.candidate)).toEqual({ ok: true, detail: "" });
+    expect(await f.commands.push(path, result.candidate)).toBe("accepted");
+    expect(await f.commands.push(path, result.candidate)).toBe("accepted");
+    expect(f.raw("-C", f.remote, "rev-parse", "main")).toBe(result.candidate.sha);
+    expect(f.git("rev-parse", "HEAD")).toBe(result.candidate.base);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("declines the old candidate when main advances and leaves conflicts in the task worktree", async () => {
+  const f = await setup();
+  try {
+    const path = await f.commands.checkout(f.item);
+    await writeFile(join(path, "feature.txt"), "agent edit\n");
+    const result = await f.commands.integrate(f.item);
+    if (result.kind !== "ready") throw new Error("expected integrated candidate");
+    await writeFile(join(f.repository, "feature.txt"), "human edit\n");
+    f.git("commit", "-am", "human edit"); f.git("push", "origin", "main");
+    expect(await f.commands.push(path, result.candidate)).toBe("moved");
+    expect(await f.commands.integrate(f.item)).toEqual({ kind: "conflict" });
+    expect(f.git("status", "--porcelain")).toBe("");
+    expect(f.raw("-C", f.remote, "rev-parse", "main")).toBe(f.git("rev-parse", "HEAD"));
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});

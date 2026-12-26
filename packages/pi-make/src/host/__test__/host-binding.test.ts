@@ -22,9 +22,9 @@ describe("server host binding", () => {
 
     const options = createServer.mock.calls[0]![0];
     const entries = await Promise.all(options.pluginCatalog.map(async (entry: { load(): Promise<{ createPlugin(services: unknown): unknown }> }) => (await entry.load()).createPlugin({ getSession: vi.fn(), sessionKey: vi.fn(), readMessageImage: vi.fn() }))) as { plugin: { id: string }; rpcContracts: { id: string; version: number }[] }[];
-    expect(entries).toHaveLength(11);
+    expect(entries).toHaveLength(12);
     expect(options.pluginCatalog.find((entry: { id: string }) => entry.id === "browser").defaultEnabled).toBe(true);
-    for (const id of ["terminal", "follow-up-review"]) {
+    for (const id of ["terminal", "follow-up-review", "software-factory"]) {
       expect(options.pluginCatalog.find((entry: { id: string }) => entry.id === id).defaultEnabled).toBe(false);
     }
     expect(entries.map(entry => entry.plugin)).toEqual(expect.arrayContaining([
@@ -52,6 +52,7 @@ describe("server host binding", () => {
       expect.objectContaining({ id: "attachments", version: 1 }),
       expect.objectContaining({ id: "worktrees", version: 2 }),
       expect.objectContaining({ id: "kaneo", version: 4 }),
+      expect.objectContaining({ id: "software-factory", version: 1 }),
       expect.objectContaining({ id: "terminal", version: 1 }),
     ]));
     expect(options.pluginPreferencesFile).toContain("plugins.json");

@@ -72,6 +72,14 @@ export class WebSocketTransport {
   async createPluginSession(projectPath: string): Promise<string> {
     return this.publishPluginSession(await this.chat.newSession(projectPath));
   }
+  async openPluginSession(sessionPath: string): Promise<string> {
+    return this.publishPluginSession(await this.chat.openSession(sessionPath));
+  }
+  async runPluginSessionTurn(id: string, message: string): Promise<void> {
+    const raw = this.publisher.rawId(id);
+    try { await this.chat.prompt(raw, message); }
+    finally { void this.publisher.refreshAfterSessionWork(raw).catch(() => undefined); }
+  }
   private async publishPluginSession(raw: string): Promise<string> {
     const id = this.publisher.wireId(raw);
     await this.publisher.opened(raw);

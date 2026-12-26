@@ -83,6 +83,7 @@
     "@manuelselch/pi-plugin-follow-up-review": "0.1.0",
     "@manuelselch/pi-plugin-worktrees": "0.1.0",
     "@manuelselch/pi-plugin-kaneo": "0.1.0",
+    "@manuelselch/pi-plugin-software-factory": "0.1.0",
     "@manuelselch/pi-plugin-saved-servers": "0.1.0"
   },
   "devDependencies": {

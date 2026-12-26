@@ -4,7 +4,7 @@ import { KaneoFailure, incompatible } from "./errors.js";
 export interface KaneoOptions { apiUrl?: string; apiKey?: string; storageFile?: string; fetch?: typeof globalThis.fetch }
 export const namedSchema = z.object({ id: z.string().min(1), name: z.string() });
 export const projectSchema = namedSchema.extend({ workspaceId: z.string(), slug: z.string().min(1) });
-export const taskSchema = z.object({ id: z.string(), title: z.string(), number: z.number().int(), status: z.string(), projectId: z.string(), assigneeName: z.string().nullable(), description: z.string().nullable().optional(), descriptionDeferred: z.boolean().optional() });
+export const taskSchema = z.object({ id: z.string(), title: z.string(), number: z.number().int(), status: z.string(), projectId: z.string(), assigneeName: z.string().nullable(), assigneeId: z.string().nullable().optional(), description: z.string().nullable().optional(), descriptionDeferred: z.boolean().optional() });
 export const taskRelationsSchema = z.array(z.object({
   sourceTaskId: z.string().min(1),
   targetTaskId: z.string().min(1),
@@ -47,7 +47,7 @@ export function createApi(options: KaneoOptions) {
     const seconds = Math.ceil((retryAt - now) / 1_000);
     return new KaneoFailure("http-429", seconds > 0 ? `Kaneo rate limit reached (429). Wait ${seconds}s before retrying.` : "Kaneo rate limit reached (429). Retry when ready.");
   }
-  async function request<T extends z.ZodType>(path: string, schema: T, write?: { status: string }): Promise<z.infer<T>> {
+  async function request<T extends z.ZodType>(path: string, schema: T, write?: { method: "PUT" | "POST"; body: Record<string, unknown> }): Promise<z.infer<T>> {
     const url = new URL(ready().href);
     const now = Date.now();
     if (now < retryAt) throw rateLimited(now);
@@ -58,9 +58,9 @@ export function createApi(options: KaneoOptions) {
     const timer = setTimeout(() => controller.abort(), 15_000);
     try {
       const response = await (options.fetch ?? globalThis.fetch)(url, {
-        method: write ? "PUT" : "GET",
+        method: write?.method ?? "GET",
         headers: { Authorization: `Bearer ${key}`, Accept: "application/json", ...(write && { "Content-Type": "application/json" }) },
-        body: write ? JSON.stringify(write) : undefined,
+        body: write ? JSON.stringify(write.body) : undefined,
         redirect: "error", signal: controller.signal,
       });
       if (!response.ok) {
@@ -84,6 +84,7 @@ export function createApi(options: KaneoOptions) {
   return {
     instance() { return ready().href; },
     get: <T extends z.ZodType>(path: string, schema: T) => request(path, schema),
-    changeStatus: (taskId: string, status: string) => request(`/task/status/${encodeURIComponent(taskId)}`, statusReceiptSchema, { status }),
+    changeStatus: (taskId: string, status: string) => request(`/task/status/${encodeURIComponent(taskId)}`, statusReceiptSchema, { method: "PUT", body: { status } }),
+    assign: (taskId: string, userId: string) => request(`/task/assignee/${encodeURIComponent(taskId)}`, z.unknown(), { method: "PUT", body: { userId } }),
   };
 }

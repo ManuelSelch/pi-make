@@ -1,0 +1,17 @@
+{
+  "label": "Software Factory",
+  "revision": "8",
+  "status": "approved",
+  "approvedVariant": "side-panel",
+  "variants": [{ "value": "side-panel", "label": "Side panel" }],
+  "states": [
+    { "value": "running", "label": "Waiting for CI" },
+    { "value": "merge-conflict", "label": "Resolving merge conflicts" },
+    { "value": "local-retry", "label": "Repairing local checks" },
+    { "value": "ci-retry", "label": "Repairing main CI" },
+    { "value": "question", "label": "Blocked: agent question" },
+    { "value": "blocked", "label": "Needs review" },
+    { "value": "idle", "label": "Queue empty" }
+  ],
+  "toggles": []
+}
