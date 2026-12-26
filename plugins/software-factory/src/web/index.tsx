@@ -1,5 +1,5 @@
 import { Text } from "@mantine/core";
-import { IconTimelineEvent } from "@tabler/icons-react";
+import { IconRobot } from "@tabler/icons-react";
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { definePlugin, type PluginUI, type PluginUIHost, type PluginUIProviderProps } from "@manuelselch/pi-sdk/plugins";
 import { factoryContract, type Board } from "../contract.js";
@@ -43,7 +43,7 @@ function ConnectedPanel({ host }: { host: PluginUIHost }) {
 
 const web = {
   Provider,
-  contributions: [{ id: "software-factory.board", label: "Factory", placement: "side-panel", Icon: () => <IconTimelineEvent size={16}/>,
+  contributions: [{ id: "software-factory.board", label: "Factory", placement: "side-panel", Icon: () => <IconRobot size={16}/>,
     available: context => context.view === "transcript", Component: FactoryPanel }],
 } satisfies PluginUI<ReactNode>;
 export const factoryPlugin = definePlugin({ id: "software-factory", provides: [factoryContract], web: () => web });
