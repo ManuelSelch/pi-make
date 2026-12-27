@@ -109,22 +109,12 @@ export class WorktreeSessionDriver {
     expect(Boolean(this.sourceRuntime.extensionRunner.getCommand("worktree"))).toBe(available);
   }
 
-  async removeWorktree() {
-    this.wire.send("message.send", "remove", { message: `/worktree remove ${this.target}` }, this.origin.snapshot.sessionId);
-    await this.waitForTurn("remove");
-  }
-
-  async shouldCarryConversationIntoWorktreeAndBack() {
-    const switchCheckout = async (id: string, previous: string, message: string, target: string) => {
-      this.wire.send("message.send", id, { message }, previous);
-      const frame = await this.wire.wait(frame => frame.type === "event" && frame.event === "session.replaced" && frame.data.previousSessionId === previous);
-      if (frame.type !== "event" || frame.event !== "session.replaced") throw new Error("Expected session replacement");
-      expect(frame.data.snapshot.projectPath).toBe(target);
-      expect(JSON.stringify(frame.data.snapshot.messages)).toContain("Planning detail to preserve");
-      return frame.data.snapshot.sessionId;
-    };
-    const entered = await switchCheckout("enter", this.origin.snapshot.sessionId, "/worktree enter fixture-feature", this.target);
-    await switchCheckout("exit", entered, "/worktree exit", this.source);
+  async shouldCompleteWorktreeSubcommands(names: string[]) {
+    this.wire.send("command.complete", "worktree-complete", { commandName: "worktree", argumentPrefix: "" }, this.origin.snapshot.sessionId);
+    const response = await this.wire.response("worktree-complete");
+    if (!response.ok) throw new Error(response.error.message);
+    const completion = operationSchemas["command.complete"].result.parse(response.result);
+    expect(completion.items.map(item => item.value)).toEqual(names);
   }
 
   async openCleanup() {

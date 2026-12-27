@@ -13,7 +13,7 @@ beforeEach(async () => {
     signal: new AbortController().signal,
     onCleanup: vi.fn(),
     consume: vi.fn(),
-    provide: vi.fn((_contract, implementation) => { provider = implementation; }),
+    provide: vi.fn((contract, implementation) => { if (contract.id === folderOpeningContract.id) provider = implementation; }),
   });
 });
 

@@ -45,8 +45,7 @@ export function registerWorktreeTools(pi: Pick<ExtensionAPI, "registerTool">, co
           type: "text",
           text: [
             `Worktree ready at ${result.path} (${result.message} base: ${result.base}).`,
-            `Your tools still point at the current checkout. The user can run /worktree enter ${branch} ` +
-              `to bring this conversation into the worktree, or open it separately with: cd "${result.path}" && pi`,
+            `Your tools still point at the current checkout. Use worktree_move_session with the worktree path to carry this conversation over, or open the checkout separately from Quick Switcher's Worktrees scope.`,
             `When the work is done: worktree_merge branch="${branch}" merges it back and cleans up.`,
           ].join("\n"),
         }],
