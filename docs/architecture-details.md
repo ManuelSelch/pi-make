@@ -113,6 +113,9 @@ removal of the selected runtime returns to Home. There is no separate page-routi
 state or Home/Inbox sidebar destination. `InboxContainer` and `InboxPageContainer`
 share the row projection and lifecycle actions; project and Later disclosure are
 local presentation state. The sidebar retains Later access and archive actions.
+Activity cards lead with the session title for main checkouts and worktrees with multiple
+conversations (including Later). A single-session worktree leads with the branch instead.
+The smaller context line shows the repository and, for shared worktrees, the branch.
 Activity cards omit unavailable change totals rather than synthesizing metrics.
 
 `features/sessions/inbox` owns pure row/reconciliation rules, endpoint-scoped Later
