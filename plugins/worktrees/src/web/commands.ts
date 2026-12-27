@@ -24,7 +24,7 @@ function useCommand(action: Action) {
 }
 
 export const worktreeCommands: readonly PluginCommandDefinition[] = [
-  { id: "worktrees.create", alias: "worktree", name: "New worktree", description: "Open a fresh session in a new worktree", placements: ["menus", "home"], useAction: () => useCommand("create") },
+  { id: "worktrees.create", alias: "worktree-new", name: "New worktree", description: "Open a fresh session in a new worktree", placements: ["menus", "home"], useAction: () => useCommand("create") },
   { id: "worktrees.move", alias: "worktree-move", name: "Move session to worktree", description: "Move this conversation to a new worktree", placements: ["menus"], useAction: () => useCommand("move") },
   { id: "worktrees.push", alias: "worktree-push", name: "Push branch", description: "Push this worktree branch", placements: ["menus"], useAction: () => useCommand("push") },
   { id: "worktrees.merge", alias: "worktree-merge", name: "Merge worktree", description: "Merge into the primary checkout", placements: ["menus"], useAction: () => useCommand("merge") },

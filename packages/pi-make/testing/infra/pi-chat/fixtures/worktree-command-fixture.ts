@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { SessionManager, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 
-/** Isolated equivalent of /worktree create's Git + ctx.switchSession boundary.
+/** Isolated fixture for a Pi extension that creates a checkout and calls ctx.switchSession.
  * No external extension installation or user session directories are touched. */
 export const worktreeCommandFixture: ExtensionFactory = pi => {
   pi.registerCommand("fixture-worktree", {

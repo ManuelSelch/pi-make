@@ -50,15 +50,8 @@ it("revokes stale tools and refreshes managed commands and tools on session relo
   driver.shouldOfferWorktreeTools(true);
 });
 
-it("carries the conversation into a checkout and back with the managed slash command", async () => {
-  await driver.discussFeature();
-
-  await driver.shouldCarryConversationIntoWorktreeAndBack();
-});
-
-it("removes a single checkout by path without deleting its branch", async () => {
-  await driver.removeWorktree();
-  await driver.shouldKeepWorktree(false, true);
+it("offers only the worktree subcommands without dedicated app actions", async () => {
+  await driver.shouldCompleteWorktreeSubcommands(["cleanup", "list", "prune", "update"]);
 });
 
 it.each([true, false])("cleans up a merged checkout only after review is confirmed (%s)", async confirmed => {

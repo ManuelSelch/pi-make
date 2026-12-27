@@ -6,7 +6,7 @@
  * The rule (same one worktree_remove already enforces via assessRemoval): if
  * ctx.cwd is inside the worktree, removing it would delete the running
  * session's own directory. So we merge, keep the worktree, and tell the user
- * to /worktree exit before removing it.
+ * to switch to a different checkout before removing it.
  */
 
 import { isInside, resolveWorktree, validBranchName, type WorktreeInfo } from "./parse.js";
@@ -63,7 +63,7 @@ export async function runMerge(
 
   if (inside) {
     return {
-      text: `Merged ${sourceBranch} into ${mergedInto}. Worktree kept; exit first to remove it.`,
+      text: `Merged ${sourceBranch} into ${mergedInto}. Worktree kept; switch to a different checkout before removing it.`,
       branch: sourceBranch,
       removed: false,
       merged: true,

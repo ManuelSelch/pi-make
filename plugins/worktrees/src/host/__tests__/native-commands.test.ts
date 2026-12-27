@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { planEnter } from "../commands/enter.js";
 import { git, gitLong } from "../commands/git.js";
 import { isInside } from "../commands/parse.js";
 import { createWorktreeController } from "../commands/worktree-controller.js";
@@ -57,8 +56,4 @@ test("creates a checkout, protects its dirty state, then removes only the checko
 test("normalizes separators and trailing slashes without confusing sibling checkouts", () => {
   expect(isInside("C:\\Work\\Feature\\child\\", "c:/work/feature///")).toBe(true);
   expect(isInside("/work/feature-old", "/work/feature/")).toBe(false);
-  const target = { path: "c:/work/feature", branch: "feature" };
-  expect(planEnter("C:\\Work\\Feature\\", { file: null, onDisk: false }, target)).toMatchObject({ kind: "already-here" });
-  expect(planEnter("/work/feature-old", { file: "session.jsonl", onDisk: true }, target)).toMatchObject({ mode: "fork", parentSession: "session.jsonl" });
-  expect(planEnter("/work/feature-old", { file: "session.jsonl", onDisk: false }, target)).toMatchObject({ mode: "new", parentSession: null });
 });
