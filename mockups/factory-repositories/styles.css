@@ -1,0 +1,12 @@
+body { margin: 0; background: #1b1b1d; }
+.settings-shell { display: grid; grid-template-columns: minmax(110px, 190px) minmax(0, 1fr); min-height: 100dvh; }
+.settings-shell aside { display: flex; flex-wrap: wrap; align-content: start; align-items: center; gap: 8px; border-right: 1px solid #36363a; padding: 18px 14px; background: #202023; color: #bdbdc4; font-weight: 600; }
+.settings-shell aside span { flex-basis: 100%; margin-top: 8px; padding: 8px 10px; background: #303035; border-radius: 6px; font-size: 13px; }
+.settings-shell main { padding: 18px clamp(14px, 4vw, 48px); }
+.settings-shell h1 { margin: 0 0 16px; font-size: 23px; }
+.plugin-row { border: 1px solid #38383e; border-radius: 8px; max-width: 700px; padding: 10px 12px; }
+.plugin-row > div:first-of-type { flex: 1; }
+.repo-list { border: 1px solid var(--mantine-color-default-border); border-radius: var(--mantine-radius-md); }
+.repo-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) max-content; gap: 10px; align-items: center; padding: 9px 10px; overflow-wrap: anywhere; }
+.repo-row + .repo-row { border-top: 1px solid var(--mantine-color-default-border); }
+@media (max-width: 480px) { .settings-shell { grid-template-columns: 1fr; } .settings-shell aside { display: none; } }

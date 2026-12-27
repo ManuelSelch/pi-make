@@ -16,6 +16,17 @@ export async function repositoryIdentity(projectPath: string): Promise<string> {
     return await realpath(stdout.trim());
   } catch { throw new KaneoFailure("not-git", "The current session must use an accessible Git repository to map a Kaneo project."); }
 }
+export async function primaryCheckout(gitDir: string): Promise<string | null> {
+  try {
+    const run = (args: string[], cwd?: string) => exec("git", args, { cwd, timeout: 5_000, maxBuffer: 1024 * 1024 });
+    const { stdout } = await run([`--git-dir=${gitDir}`, "worktree", "list", "--porcelain", "-z"]);
+    const entry = stdout.split("\0")[0];
+    if (!entry?.startsWith("worktree ")) return null;
+    const path = await realpath(entry.slice("worktree ".length));
+    const { stdout: root } = await run(["rev-parse", "--show-toplevel"], path);
+    return await realpath(root.trimEnd()) === path && await repositoryIdentity(path) === gitDir ? path : null;
+  } catch { return null; }
+}
 export async function canonicalLinkedCheckout(projectPath: string, commonDir: string): Promise<string | null> {
   try {
     const path = await realpath(projectPath);
@@ -40,6 +51,7 @@ function records<T>(file: string, schema: z.ZodType<Record<string, T>>, label: s
     }
   }
   return {
+    async keys() { await queues.get(path); return Object.keys(await read()); },
     async get(key: string) { await queues.get(path); return (await read())[key] ?? null; },
     async save(key: string, value: T, allow?: (existing: T) => Promise<boolean>) {
       const operation = (queues.get(path) ?? Promise.resolve()).catch(() => {}).then(async () => {

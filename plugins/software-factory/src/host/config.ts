@@ -19,15 +19,15 @@ export const homeSetupSchema = z.object({
   statuses: z.object({ todo: z.string(), progress: z.string(), review: z.string(), done: z.string() }),
 });
 export type HomeSetup = z.infer<typeof homeSetupSchema>;
+const repositorySetup = homeSetupSchema.extend({ labels: z.object({ project: z.string(), account: z.string() }).optional() });
+export type RepositorySetup = z.infer<typeof repositorySetup>;
 export const trackerProjectKey = ({ instance, workspaceId, projectId }: HomeSetup["scope"]) => JSON.stringify([instance, workspaceId, projectId]);
-const registrySchema = z.array(homeSetupSchema).refine(setups => {
+const registrySchema = z.array(repositorySetup).refine(setups => {
   const unique = (keys: string[]) => new Set(keys).size === setups.length;
-  return unique(setups.map(setup => setup.target.repository)) &&
+  return unique(setups.map(setup => setup.target.repository)) && unique(setups.map(setup => setup.scope.repository)) &&
     unique(setups.map(setup => setup.target.githubRepository.toLowerCase())) &&
     unique(setups.map(({ scope }) => trackerProjectKey(scope)));
-}, "Factory needs distinct repositories, GitHub targets and Kaneo projects.").refine(
-  setups => setups.every(setup => setup.target.repository === setup.scope.repository), "Factory repository does not match the Kaneo mapping.",
-);
+}, "Factory needs distinct repositories, GitHub targets and Kaneo projects.");
 export type Config = z.infer<typeof targetSchema> & {
   stateFile: string; worktrees: string; pipelineModule: string; remote: string; kaneoProjectId: string;
   factoryAssigneeId: string; reviewerId: string; statuses: HomeSetup["statuses"];
@@ -94,7 +94,7 @@ export async function discoverTarget(projectPath: string) {
   return { repository, branch, githubRepository: remote, ciWorkflow: selectCiWorkflow(workflows, branch) };
 }
 
-export const repositoryId = (setup: HomeSetup) => digest(setup.target.repository);
+export const repositoryId = (projectPath: string) => digest(projectPath);
 
 export function homePaths(agentDirectory = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent")) {
   const directory = join(agentDirectory, "pi-chat", "software-factory");
@@ -107,7 +107,7 @@ export function homePaths(agentDirectory = process.env.PI_CODING_AGENT_DIR || jo
       });
       return raw === undefined ? [] : registrySchema.parse(JSON.parse(raw));
     },
-    async save(value: HomeSetup[]) { await writePrivateJson(settings, JSON.stringify(registrySchema.parse(value))); },
+    async save(value: RepositorySetup[]) { await writePrivateJson(settings, JSON.stringify(registrySchema.parse(value))); },
     async runtime(setup: HomeSetup) {
       const binding = digest(JSON.stringify(homeSetupSchema.parse(setup)));
       const repo = digest(setup.scope.repository).slice(0, 24);

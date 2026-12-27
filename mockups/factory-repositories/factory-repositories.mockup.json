@@ -1,0 +1,27 @@
+{
+  "label": "Factory repository settings",
+  "revision": "3",
+  "status": "approved",
+  "approvedVariant": "plugin-settings",
+  "variants": [
+    {
+      "value": "plugin-settings",
+      "label": "Plugin settings"
+    }
+  ],
+  "states": [
+    {
+      "value": "configured",
+      "label": "Existing repositories"
+    },
+    {
+      "value": "empty",
+      "label": "First repository"
+    },
+    {
+      "value": "no-mappings",
+      "label": "No mapped repositories"
+    }
+  ],
+  "toggles": []
+}

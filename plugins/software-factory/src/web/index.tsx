@@ -56,10 +56,9 @@ function ConnectedHome({ host }: { host: PluginUIHost }) {
       id={review.id} close={() => setReview(undefined)} refresh={refresh}/>}
   </>;
 }
-function Settings({ onClose }: { onClose(): void }) {
+function Settings() {
   const host = useContext(Host);
-  return host?.activeSessionId && host.connected ? <FactorySettings key={host.activeSessionId} host={host} sessionId={host.activeSessionId} close={onClose}/> :
-    <Text size="sm" c="dimmed">Open a session in the mapped repository on your Home server first.</Text>;
+  return host?.connected ? <FactorySettings host={host}/> : <Text size="sm" c="dimmed">Factory server disconnected.</Text>;
 }
 function ConnectedPanel({ host }: { host: PluginUIHost }) {
   const [review, setReview] = useState<{ id: string; sessionId: string }>();

@@ -1,13 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { HostPluginContext, RemoteContractImplementation } from "@manuelselch/pi-sdk/plugins";
 import { expect, test, vi } from "vitest";
 import { factoryContract } from "../../contract.js";
 import { homePaths, repositoryId, type HomeSetup } from "../config.js";
 import { createFactoryPlugin } from "../index.js";
 import { openStore } from "../state.js";
+
+vi.mock("../config.js", async importOriginal => ({
+  ...await importOriginal<typeof import("../config.js")>(),
+  discoverTarget: (repository: string) => Promise.resolve({ repository, githubRepository: `example/${basename(repository)}`, branch: "main", ciWorkflow: "ci.yml" }),
+}));
 
 vi.mock("../commands.js", () => ({
   createCommands: ({ repository }: { repository: string }) => ({
@@ -25,28 +30,30 @@ test("Home isolates same-ID runs and retains other repositories when a binding i
     await writeFile(join(pipeline, "pipeline.ts"), "");
     const paths = homePaths(directory);
     const id = "same-task-id";
-    async function seed(name: string, marker: string) {
+    async function seed(name: string, marker: string, done = false) {
       const repository = join(directory, name);
       const setup: HomeSetup = {
         target: { repository, githubRepository: `example/${name}`, branch: "main", ciWorkflow: "ci.yml" },
-        scope: { repository, instance: "kaneo", workspaceId: "workspace", projectId: name },
+        scope: { repository: join(repository, ".git"), instance: "kaneo", workspaceId: "workspace", projectId: name },
         account: "worker", reviewerId: "reviewer", statuses: { todo: "todo", progress: "progress", review: "review", done: "done" },
       };
       const { config, binding } = await paths.runtime(setup);
       const store = await openStore(config.stateFile, binding);
       const revision = randomUUID();
-      store.runs.push({ id, title: name, ticket: `${name}-1`, since: 0, attempts: 0, step: "approval", issue: "approval", reviewId: revision,
+      store.runs.push({ id, title: name, ticket: `${name}-1`, since: 0, attempts: 0, step: done ? "done" : "approval", issue: done ? undefined : "approval", reviewId: revision,
         worktree: join(directory, `work-${name}`), reviewerOwns: true, candidate: { sha: marker.repeat(40), base: "a".repeat(40) } });
       await store.save();
-      return { setup, revision, repositoryId: repositoryId(setup) };
+      return { setup, revision, repositoryId: repositoryId(repository) };
     }
     const alpha = await seed("alpha", "b");
     const beta = await seed("beta", "c");
     const gamma = await seed("gamma", "d");
+    const delta = await seed("delta", "e", true);
     const repos = [alpha, beta, gamma];
     await paths.save(repos.map(entry => entry.setup));
+    const getSession = vi.fn(() => Promise.resolve({ projectPath: alpha.setup.target.repository, status: "idle" as const }));
     const service = createFactoryPlugin({
-      getSession: () => Promise.resolve({ projectPath: alpha.setup.target.repository, status: "idle" }),
+      getSession,
       createSession: vi.fn(), openSavedSession: vi.fn(), runSessionTurn: vi.fn(),
     }, directory);
     const host = await service.plugin.host!();
@@ -56,9 +63,10 @@ test("Home isolates same-ID runs and retains other repositories when a binding i
       signal: new AbortController().signal,
       provide: (_contract: unknown, methods: typeof rpc) => { rpc = methods; },
       consume: () => ({
+        repositories: () => Promise.resolve([...repos, delta].map(repo => ({ projectPath: repo.setup.target.repository }))),
         setup: ({ projectPath }: { projectPath: string }) => {
-          const entry = [alpha, beta].find(repo => repo.setup.target.repository === projectPath);
-          return Promise.resolve(entry ? { ...entry.setup, accounts: [{ id: "worker" }] } : null);
+          const entry = [alpha, beta, delta].find(repo => repo.setup.target.repository === projectPath);
+          return Promise.resolve(entry ? { ...entry.setup, project: basename(projectPath), accounts: [{ id: "worker", name: "Pi" }] } : null);
         },
         queue: () => Promise.resolve([]), lookup: () => Promise.resolve({ status: "review", assigneeId: "reviewer" }),
       }),
@@ -75,6 +83,22 @@ test("Home isolates same-ID runs and retains other repositories when a binding i
     expect(await rpc.approve({ id, repositoryId: alpha.repositoryId, revision: beta.revision })).toBe(false);
     expect(await rpc.approve({ id, repositoryId: alpha.repositoryId, revision: alpha.revision })).toBe(true);
     expect((await rpc["home-board"]({})).repositories[1]?.board.active[0]?.issue).toBe("approval");
+    getSession.mockClear();
+
+    const add = { repositoryId: delta.repositoryId, account: "worker" };
+    expect((await rpc["repository-settings"]({})).mapped).toEqual([{ repositoryId: delta.repositoryId, label: "delta" }]);
+    expect(await rpc.settings({ repositoryId: delta.repositoryId })).toMatchObject({ kind: "ready", repository: "example/delta", accounts: [{ id: "worker", name: "Pi" }] });
+    expect(await rpc.configure({ ...add, repositoryId: "not-a-mapping" })).toMatchObject({ kind: "needs-mapping" });
+    expect(await rpc.configure(add)).toMatchObject({ kind: "ready", account: "worker" });
+    expect((await rpc["repository-settings"]({})).configured).toContainEqual(expect.objectContaining({ repository: "example/delta", account: "Pi", state: "idle" }));
+    expect(await rpc["remove-repository"]({ repositoryId: beta.repositoryId })).toBe("in-use");
+    expect(await rpc["remove-repository"]({ repositoryId: delta.repositoryId })).toBe("removed");
+    expect((await paths.read()).map(setup => setup.target.githubRepository)).toEqual(["example/alpha", "example/beta", "example/gamma"]);
+    expect((await rpc["repository-settings"]({})).mapped).toEqual([{ repositoryId: delta.repositoryId, label: "delta" }]);
+    expect(await rpc.configure(add)).toMatchObject({ kind: "ready" });
+    const restored = (await rpc["home-board"]({})).repositories.find(repo => repo.repositoryId === delta.repositoryId);
+    expect(restored?.board.recent[0]?.title).toBe("delta");
+    expect(getSession).not.toHaveBeenCalled();
   } finally {
     cleanup?.();
     vi.useRealTimers();

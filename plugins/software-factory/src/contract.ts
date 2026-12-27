@@ -25,6 +25,15 @@ const selection = z.object({
 });
 const review = z.object({ id: z.string(), ticket: z.string(), revision: z.string(), sha: z.string(), base: z.string(), target: z.string(), patch: z.string() });
 export type Selection = z.infer<typeof selection>;
+const repositorySettings = z.object({
+  status: z.enum(["ready", "unavailable"]), mappingsAvailable: z.boolean(),
+  mapped: z.array(z.object({ repositoryId: z.string(), label: z.string() })),
+  configured: z.array(z.object({
+    repositoryId: z.string(), repository: z.string(), branch: z.string(), project: z.string(), account: z.string(),
+    state: z.enum(["idle", "busy", "unavailable"]),
+  })),
+});
+export type RepositorySettings = z.infer<typeof repositorySettings>;
 export type Review = z.infer<typeof review>;
 const session = z.object({ sessionId: z.string().min(1) });
 const repository = z.object({ repositoryId: z.string().min(1) });
@@ -33,12 +42,14 @@ const actionInput = <T extends z.ZodRawShape>(shape: T) => z.union([session.exte
 const run = { id: z.string().min(1) };
 const candidate = { ...run, revision: z.string().uuid() };
 export const factoryContract = defineRemoteContract({
-  id: "software-factory", version: 3,
+  id: "software-factory", version: 4,
   methods: {
     board: { input: session, output: boardSchema },
     "home-board": { input: z.object({}), output: homeBoard },
-    settings: { input: session, output: selection },
-    configure: { input: session.extend({ account: z.string().min(1) }), output: selection },
+    "repository-settings": { input: z.object({}), output: repositorySettings },
+    settings: { input: repository, output: selection },
+    configure: { input: repository.extend({ account: z.string().min(1) }), output: selection },
+    "remove-repository": { input: repository, output: z.enum(["removed", "in-use", "unavailable"]) },
     "retry-checks": { input: actionInput(run), output: z.boolean() },
     review: { input: actionInput(run), output: review.nullable() },
     approve: { input: actionInput(candidate), output: z.boolean() },

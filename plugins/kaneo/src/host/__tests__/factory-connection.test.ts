@@ -11,7 +11,11 @@ test("reuses the Home mapping and returns member IDs, not credentials", async ()
     execFileSync("git", ["init", "-q", repository]);
     const gitDir = await realpath(join(repository, ".git"));
     const storageFile = join(repository, "mapping.json");
-    await writeFile(storageFile, JSON.stringify({ [JSON.stringify(["https://example.test/api", gitDir])]: { workspaceId: "w", projectId: "p" } }));
+    await writeFile(storageFile, JSON.stringify({
+      [JSON.stringify(["https://example.test/api", gitDir])]: { workspaceId: "w", projectId: "p" },
+      [JSON.stringify(["https://other.test/api", gitDir])]: { workspaceId: "w", projectId: "other" },
+      [JSON.stringify(["https://example.test/api", join(repository, "missing.git")])]: { workspaceId: "w", projectId: "missing" },
+    }));
     const responses: Record<string, unknown> = {
       "/api/project/p": { id: "p", name: "Test", workspaceId: "w", slug: "test" },
       "/api/user/me": { id: "review", name: "Reviewer" },
@@ -25,6 +29,8 @@ test("reuses the Home mapping and returns member IDs, not credentials", async ()
       return Response.json(responses[pathname] ?? {});
     });
     const connection = createFactoryConnection({ apiUrl: "https://example.test", apiKey: "test-only", storageFile, fetch });
+    expect(await connection.repositories({})).toEqual([{ projectPath: await realpath(repository) }]);
+    expect(fetch).not.toHaveBeenCalled();
     const setup = await connection.setup({ projectPath: repository });
     expect(setup?.accounts).toEqual([{ id: "tsf", name: "Factory" }]);
     expect(setup?.reviewerId).toBe("review");

@@ -9,9 +9,11 @@
 ## Set up on Home
 
 1. On your normal Pi Home server, configure Kaneo and map the repository in **Tasks**. The Home Kaneo account must be able to read workspace members, update task status, and assign tasks.
-2. Open a session for a mapped repo. In **Settings → Plugins**, enable **Software Factory** and use its gear to choose the dedicated **Kaneo account**. Repeat account setup from a session in each repo; the GitHub targets and Kaneo projects must be distinct. If upgrading from the single-repository setup, configure that repo again with the same account and mapping; the old setup and run files are not deleted.
+2. From **Settings → Plugins**, enable **Software Factory** and open its gear. Choose **Add repository**, select an accessible repo already mapped in Tasks, and choose its **Kaneo account**. No session is needed in Factory settings. Repos can use the same account, but must have distinct GitHub targets and Kaneo projects. If upgrading from the original single-repo setup, add that repo again with the same account and mapping to reuse its saved runs.
 3. The repo must use a GitHub `origin` for fetch and push and have one discoverable push workflow for the default branch. Tags-only workflows are ignored; ambiguous branch filters, path-filtered push workflows, or multiple applicable workflows stop setup instead of guessing. Configure normal Git and GitHub CLI access on Home.
 4. Install the Pi pipeline extension in Home's Pi agent directory and approve the repo's real `.pi/pipeline.yaml` in Pi. The factory can't grant approvals or publish a change to the pipeline or GitHub Actions workflow itself. Use the pipeline extension with worktree-local opt-out support. Factory-owned worktrees skip after-agent runs without changing the approved config or disabling manual checks.
+
+- The gear lists configured repos and lets you edit an idle repo’s account. **Remove from Factory** takes effect immediately for an idle repo and leaves Tasks mappings, saved runs, and worktrees intact. Active work, questions, and pending approvals block removal. Re-add the repo with the same configuration to see its saved runs again.
 
 ## Publishing and recovery
 
