@@ -37,6 +37,138 @@ function fixture() {
   };
 }
 
+function deferred() {
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  return { pending, release };
+}
+
+function repository(count: number, workerLimit?: number) {
+  const f = fixture();
+  const tasks = Array.from({ length: count }, (_, n) => ({ id: `${n + 1}`, title: `Task ${n + 1}`, ticket: `T-${n + 1}` }));
+  const records = new Map(tasks.map(task => [task.id, { status: "todo", assigneeId: "factory" }]));
+  const record = (id: string) => records.get(id)!;
+  const describe = f.ports.describe;
+  f.ports.describe = () => ({ ...describe(), workerLimit });
+  f.ports.tracker = {
+    queue: async () => tasks.filter(task => record(task.id).status === "todo"),
+    lookup: async id => ({ ...record(id) }), description: async id => `Change ${id}`,
+    move: async (id, status) => { record(id).status = status; },
+    assign: async (id, assigneeId) => { record(id).assigneeId = assigneeId; },
+  };
+  f.ports.checkout = async run => `/work/${run.id}`;
+  f.ports.session = async run => ({ sessionId: run.id });
+  f.ports.prompt = async id => { await f.control.report(id, { kind: "ready" }); };
+  f.restart();
+  return { ...f, get control() { return f.control; }, tasks };
+}
+
+test("dispatches five turns by default; overlapping polls never duplicate one and a sixth waits", async () => {
+  const f = repository(6);
+  const gates = Array.from({ length: 5 }, deferred);
+  const prompt = vi.fn(async (id: string) => { await gates[Number(id) - 1]?.pending; });
+  f.ports.prompt = prompt;
+  await f.tick();
+  const active = f.tick();
+  await vi.waitFor(() => expect(prompt).toHaveBeenCalledTimes(5));
+  await Promise.all([f.tick(), f.tick()]);
+  expect(f.control.board().queue.map(task => task.id)).toEqual(["6"]);
+  expect(prompt.mock.calls.map(([id]) => id)).toEqual(["1", "2", "3", "4", "5"]);
+
+  await f.control.report("1", { kind: "question", detail: "What should change?" });
+  gates[0]!.release();
+  await vi.waitFor(() => expect(f.runs[0]?.step).toBe("handoff"));
+  await f.tick(2);
+  expect(prompt.mock.calls.map(([id]) => id)).toEqual(["1", "2", "3", "4", "5", "6"]);
+  for (const gate of gates) gate.release();
+  await active;
+});
+
+test("queues a reply behind an active turn at a configured limit without interrupting it", async () => {
+  const f = repository(2, 1);
+  const gate = deferred();
+  const prompt = vi.fn(async (id: string, message: string) => {
+    if (id === "2") await gate.pending;
+    await f.control.report(id, id === "1" && !message.includes("Use option B")
+      ? { kind: "question", detail: "Which option?" } : { kind: "ready" });
+  });
+  f.ports.prompt = prompt;
+  await f.tick(3);
+  const active = f.tick();
+  await vi.waitFor(() => expect(prompt).toHaveBeenCalledTimes(2));
+  expect(await f.control.answer("1", "Use option B")).toBe(true);
+  await f.tick(2);
+  expect(prompt).toHaveBeenCalledTimes(2);
+  gate.release();
+  await active;
+  await f.tick();
+  expect(prompt).toHaveBeenLastCalledWith("1", expect.stringContaining("Use option B"));
+});
+
+test("recovers an interrupted turn without replay and isolates an unrelated run failure", async () => {
+  const f = repository(3);
+  await f.tick();
+  Object.assign(f.runs[0]!, { inTurn: true, sessionId: "1" });
+  const lookup = f.ports.tracker.lookup;
+  f.ports.tracker.lookup = async id => {
+    if (id === "2") throw new Error("Tracker error for this task");
+    return lookup(id);
+  };
+  const prompt = vi.spyOn(f.ports, "prompt");
+  const describe = f.ports.describe;
+  f.ports.describe = () => ({ ...describe(), workerLimit: 1 });
+  f.restart();
+  await f.tick(6);
+  expect(prompt.mock.calls.map(([id]) => id)).toEqual(["3"]);
+  expect(f.runs.map(run => run.step)).toEqual(["review", "implement", "approval"]);
+});
+
+test("serializes approvals on one target, rechecks a moved base, and does not wait for CI", async () => {
+  const f = repository(4, 1);
+  const last = f.tasks.pop()!;
+  const first = deferred();
+  const ci = deferred();
+  let base = "initial";
+  f.ports.integrate = async run => ({ kind: "ready", candidate: { sha: `candidate-${run.id}-${base}`, base } });
+  f.push.mockImplementation(async (_path, candidate) => {
+    if (candidate.sha === "candidate-1-initial") await first.pending;
+    if (candidate.base !== base) return "moved";
+    base = candidate.sha;
+    return "accepted";
+  });
+  f.ci.mockImplementation(async () => { await ci.pending; return { outcome: "waiting" }; });
+  await f.tick(7);
+  const approve = async (id: string) => {
+    const review = await f.control.review(id);
+    expect(await f.control.decide(id, review!.revision)).toBe(true);
+    return review!.revision;
+  };
+  await approve("1");
+  const stale = await approve("2");
+  await f.tick();
+  const pushing = f.tick();
+  await vi.waitFor(() => expect(f.push).toHaveBeenCalledTimes(1));
+  await f.tick();
+  expect(f.push).toHaveBeenCalledTimes(1);
+  first.release();
+  await pushing;
+
+  const prompt = vi.spyOn(f.ports, "prompt");
+  f.tasks.push(last);
+  const checkingCi = f.tick();
+  await vi.waitFor(() => expect(f.runs[1]?.step).toBe("merge"));
+  await f.tick(3);
+  expect(f.runs.slice(0, 3).map(run => run.step)).toEqual(["ci", "approval", "approval"]);
+  expect(prompt).toHaveBeenCalledWith("4", expect.any(String));
+  expect(await f.control.decide("2", stale)).toBe(false);
+  expect(f.checked).toHaveBeenCalledWith("/work/2", expect.objectContaining({ base: "candidate-1-initial" }), expect.anything());
+  await approve("2");
+  await f.tick(2);
+  expect(f.push).toHaveBeenLastCalledWith("/work/2", { sha: "candidate-2-candidate-1-initial", base: "candidate-1-initial" });
+  ci.release();
+  await checkingCi;
+});
+
 test("checkout uses the saved ticket and title even if the tracker changes them after claim", async () => {
   const f = fixture();
   const checkout = vi.spyOn(f.ports, "checkout");

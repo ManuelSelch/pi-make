@@ -13,12 +13,15 @@ test("persists multiple repository bindings and rejects a duplicate target or ta
     account: "worker", reviewerId: "reviewer", statuses: { todo: "a", progress: "b", review: "c", done: "d" },
   });
   const alpha = repo("alpha");
-  const beta = repo("beta");
+  const beta = { ...repo("beta"), workerLimit: 2 };
   try {
     await settings.save([alpha, beta]);
     expect(await homePaths(directory).read()).toEqual([alpha, beta]);
     await expect(settings.save([alpha, { ...beta, target: { ...beta.target, githubRepository: alpha.target.githubRepository } }])).rejects.toThrow();
     await expect(settings.save([alpha, { ...beta, scope: { ...beta.scope, projectId: alpha.scope.projectId } }])).rejects.toThrow();
+    for (const workerLimit of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+      await expect(settings.save([{ ...alpha, workerLimit }])).rejects.toThrow();
+    }
     expect(await settings.read()).toEqual([alpha, beta]);
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
@@ -29,11 +32,18 @@ test("uses the normal worktree root and names it after the primary checkout, not
     const pipeline = join(agentDir, "extensions", "pipeline", "core");
     await mkdir(pipeline, { recursive: true });
     await writeFile(join(pipeline, "pipeline.ts"), "");
-    const { config } = await homePaths(agentDir).runtime({
+    const setup: HomeSetup = {
       target: { repository: join(agentDir, "repo"), branch: "main", githubRepository: "owner/repo", ciWorkflow: "ci.yml" },
       scope: { instance: "kaneo", repository: join(agentDir, "linked-checkout"), workspaceId: "workspace", projectId: "project" },
       account: "factory", reviewerId: "reviewer", statuses: { todo: "todo", progress: "doing", review: "review", done: "done" },
-    });
+    };
+    const paths = homePaths(agentDir);
+    const { config, binding } = await paths.runtime(setup);
+    const override = await paths.runtime({ ...setup, workerLimit: 2 });
+    expect(config.workerLimit).toBe(5);
+    expect(override.config.workerLimit).toBe(2);
+    expect(override.binding).toBe(binding);
+    expect(override.config.stateFile).toBe(config.stateFile);
     expect(config.worktrees).toBe(join(homedir(), ".worktrees", "repo", "software-factory"));
   } finally { await rm(agentDir, { recursive: true, force: true }); }
 });

@@ -19,7 +19,11 @@ export const homeSetupSchema = z.object({
   statuses: z.object({ todo: z.string(), progress: z.string(), review: z.string(), done: z.string() }),
 });
 export type HomeSetup = z.infer<typeof homeSetupSchema>;
-const repositorySetup = homeSetupSchema.extend({ labels: z.object({ project: z.string(), account: z.string() }).optional() });
+export const defaultWorkerLimit = 5;
+const repositorySetup = homeSetupSchema.extend({
+  labels: z.object({ project: z.string(), account: z.string() }).optional(),
+  workerLimit: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+});
 export type RepositorySetup = z.infer<typeof repositorySetup>;
 export const trackerProjectKey = ({ instance, workspaceId, projectId }: HomeSetup["scope"]) => JSON.stringify([instance, workspaceId, projectId]);
 const registrySchema = z.array(repositorySetup).refine(setups => {
@@ -31,7 +35,7 @@ const registrySchema = z.array(repositorySetup).refine(setups => {
 export type Config = z.infer<typeof targetSchema> & {
   stateFile: string; worktrees: string; previousWorktrees: string; pipelineModule: string; remote: string; kaneoProjectId: string;
   factoryAssigneeId: string; reviewerId: string; statuses: HomeSetup["statuses"];
-  pollMs: number; repairLimit: number; ciTimeoutMs: number;
+  pollMs: number; repairLimit: number; ciTimeoutMs: number; workerLimit: number;
 };
 
 const git = async (path: string, ...args: string[]) => (await exec("git", args, {
@@ -108,7 +112,8 @@ export function homePaths(agentDirectory = process.env.PI_CODING_AGENT_DIR || jo
       return raw === undefined ? [] : registrySchema.parse(JSON.parse(raw));
     },
     async save(value: RepositorySetup[]) { await writePrivateJson(settings, JSON.stringify(registrySchema.parse(value))); },
-    async runtime(setup: HomeSetup) {
+    async runtime(setup: RepositorySetup) {
+      // Capacity changes must not change the state binding or replace existing worktrees.
       const binding = digest(JSON.stringify(homeSetupSchema.parse(setup)));
       const repo = digest(setup.scope.repository).slice(0, 24);
       const pipelineModule = await realpath(join(agentDirectory, "extensions", "pipeline", "core", "pipeline.ts"));
@@ -117,7 +122,7 @@ export function homePaths(agentDirectory = process.env.PI_CODING_AGENT_DIR || jo
         worktrees: join(homedir(), ".worktrees", basename(setup.target.repository), "software-factory"),
         previousWorktrees: join(directory, "worktrees", repo),
         remote: "origin", kaneoProjectId: setup.scope.projectId, factoryAssigneeId: setup.account, reviewerId: setup.reviewerId, statuses: setup.statuses,
-        pollMs: 15_000, repairLimit: 2, ciTimeoutMs: 3_600_000,
+        pollMs: 15_000, repairLimit: 2, ciTimeoutMs: 3_600_000, workerLimit: setup.workerLimit ?? defaultWorkerLimit,
       };
       return { config, binding };
     },

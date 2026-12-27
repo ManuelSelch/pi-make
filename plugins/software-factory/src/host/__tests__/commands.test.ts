@@ -25,7 +25,7 @@ async function setup() {
     previousWorktrees: join(root, "old-worktrees"), pipelineModule,
     remote: "origin", branch: "main", githubRepository: "test/repo", ciWorkflow: "ci.yml", kaneoProjectId: "test", factoryAssigneeId: "factory", reviewerId: "reviewer",
     statuses: { todo: "todo", progress: "doing", review: "review", done: "done" },
-    pollMs: 2000, repairLimit: 2, ciTimeoutMs: 60000,
+    pollMs: 2000, repairLimit: 2, ciTimeoutMs: 60000, workerLimit: 5,
   };
   const commands = createCommands(config, new AbortController().signal, async () => {});
   const item: Run = { id: "task", ticket: "T-1", title: "Test", step: "merge", since: 0, attempts: 0 };
@@ -36,13 +36,16 @@ test("uses readable, distinct branch and folder names with Git-safe slugs", asyn
   const f = await setup();
   try {
     const item = { ...f.item, title: "Improve Fólder / structure: @{now}.lock" };
-    const path = await f.commands.checkout(item);
+    const [path, other] = await Promise.all([
+      f.commands.checkout(item), f.commands.checkout({ ...item, id: "another-task" }),
+    ]);
+    expect(other).not.toBe(path);
     expect(basename(path)).toMatch(/^T-1-improve-folder-structure-now-lock-[a-f0-9]{12}$/);
     expect(path).toBe(join(f.config.worktrees, basename(path)));
     expect(f.raw("-C", path, "branch", "--show-current")).toBe(`software-factory/${basename(path)}`);
     const restarted = createCommands(f.config, new AbortController().signal, async () => {});
     expect(await restarted.checkout({ ...item, worktree: path })).toBe(path);
-    expect(await f.commands.checkout({ ...item, id: "another-task" })).not.toBe(path);
+    expect(await restarted.checkout({ ...item, id: "another-task", worktree: other })).toBe(other);
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
