@@ -4,7 +4,7 @@ import { PiChatBrowserDriver } from "../infra/e2e/pi-chat-browser-driver.js";
 const branch = `feature/${"long-worktree-label-".repeat(8)}end`;
 const title = "Check long Home labels";
 
-test("Home wraps long worktree labels without covering the timestamp or actions", async ({ page }) => {
+test("Home wraps solo worktree labels and leads with session titles for shared worktrees", async ({ page }) => {
   const app = await PiChatBrowserDriver.start(page, {
     projectName: "long-home-labels", repositoryName: "home-labels-repo", projectBranch: branch, linkedWorktree: true,
   });
@@ -43,6 +43,24 @@ test("Home wraps long worktree labels without covering the timestamp or actions"
     await expect(page.getByRole("tooltip")).toHaveText(branch);
     await expect(ready.getByText(/^(just now|\d+[mhd])$/)).toBeVisible();
     await expect(ready.getByRole("button", { name: `Archive ${title}` })).toBeVisible();
+
+    const sibling = "Review the same worktree";
+    await app.sessions.create({ responses: [{ prompt: sibling, reply: "Reviewed" }] });
+    await app.chat.sendPrompt(sibling);
+    await app.chat.shouldShowAssistantReply("Reviewed");
+    await app.inbox.goHome();
+
+    for (const width of [390, 1440]) {
+      await app.browser.setViewport(width, 844);
+      for (const currentTitle of [title, sibling]) {
+        const row = ready.getByRole("button", { name: `Open ${currentTitle}`, exact: true });
+        const primary = row.locator("strong", { hasText: currentTitle });
+        const context = row.getByText(`home-labels-repo / ${branch}`, { exact: true });
+        await expect(primary).toBeVisible();
+        await expect(context).toBeVisible();
+        expect((await primary.boundingBox())!.y).toBeLessThan((await context.boundingBox())!.y);
+      }
+    }
   } finally {
     await app.dispose();
   }
