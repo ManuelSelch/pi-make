@@ -4,19 +4,22 @@ import type { PluginUIHost, PluginUIProviderProps } from "@manuelselch/pi-sdk/pl
 const FolderOpeningContext = createContext<{
   host: PluginUIHost;
   opened: boolean;
+  cloning: boolean;
   failure?: string;
   open(): void;
+  openClone(): void;
   close(): void;
 } | undefined>(undefined);
 
 export function FolderOpeningProvider({ host, children }: PluginUIProviderProps<ReactNode>) {
   const [opened, setOpened] = useState(false);
+  const [cloning, setCloning] = useState(false);
   const [failure, setFailure] = useState<string>();
   const pending = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => { pending.current?.abort(); pending.current = null; }, []);
 
   function open() {
-    if (opened || failure || pending.current) return;
+    if (opened || cloning || failure || pending.current) return;
     if (!host.connected || !host.openLocalFolderSession) { setOpened(true); return; }
     const operation = new AbortController();
     pending.current = operation;
@@ -26,9 +29,13 @@ export function FolderOpeningProvider({ host, children }: PluginUIProviderProps<
       if (!operation.signal.aborted) setFailure(error instanceof Error ? error.message : "Unable to open the folder.");
     }).finally(() => { if (pending.current === operation) pending.current = null; });
   }
-  function close() { setOpened(false); setFailure(undefined); }
+  function openClone() {
+    if (!host.connected || opened || cloning || failure || pending.current) return;
+    setCloning(true);
+  }
+  function close() { setOpened(false); setCloning(false); setFailure(undefined); }
 
-  return <FolderOpeningContext.Provider value={{ host, opened, failure, open, close }}>
+  return <FolderOpeningContext.Provider value={{ host, opened, cloning, failure, open, openClone, close }}>
     {children}
   </FolderOpeningContext.Provider>;
 }
@@ -43,7 +50,12 @@ export function useOpenFolderAction() {
   return { run: useFolderOpening().open };
 }
 
+export function useCloneRepositoryAction() {
+  const { host, openClone } = useFolderOpening();
+  return { run: openClone, disabled: !host.connected, keywords: ["git", "repo"] };
+}
+
 export function useFolderPickerOpen() {
-  const { opened, failure } = useFolderOpening();
-  return opened || failure !== undefined;
+  const { opened, cloning, failure } = useFolderOpening();
+  return opened || cloning || failure !== undefined;
 }

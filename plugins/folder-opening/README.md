@@ -1,6 +1,7 @@
 # Folder opening plugin
 
 - [Architecture](docs/architecture.md): UI composition, dependency injection and the RPC browsing flow.
+- **Open folder…** opens an existing directory. **Clone repository…** clones on the selected Pi Make server and then opens a session. See [server configuration](../../packages/pi-make/docs/configuration.md#saved-servers) for the repo root and credentials.
 - Independent npm workspace: `@manuelselch/pi-plugin-folder-opening`.
 - Root exports the canonical `folderOpeningPlugin`, the read-only browsing contract and inferred types; reuses SDK directory schemas. Conditional exports select only the Node host or browser UI implementation, using synchronous entry loaders.
 - `/host` exports the host `folderOpeningPlugin`, shared contract/types and injectable host factory. It owns the provider, path validation, canonicalization, hidden-folder filtering, pagination and safe errors. No Chat, Server or React imports.

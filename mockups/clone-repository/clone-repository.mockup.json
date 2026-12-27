@@ -1,0 +1,17 @@
+{
+  "label": "Clone repository",
+  "revision": "1",
+  "status": "approved",
+  "approvedVariant": "quick-open",
+  "variants": [{ "value": "quick-open", "label": "Quick Open" }],
+  "states": [
+    { "value": "ready", "label": "Quick Open" },
+    { "value": "clone-error", "label": "Clone fails" },
+    { "value": "open-error", "label": "Session fails after clone" }
+  ],
+  "options": [{ "id": "server", "label": "Selected server", "choices": [
+    { "value": "homelab", "label": "Homelab" },
+    { "value": "mac", "label": "This Mac" }
+  ] }],
+  "toggles": []
+}

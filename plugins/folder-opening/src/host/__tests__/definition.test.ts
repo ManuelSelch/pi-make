@@ -1,5 +1,5 @@
 import { expect, test, vi } from "vitest";
-import { folderOpeningContract, folderOpeningPlugin } from "../index.js";
+import { folderOpeningContract, repositoryCloneContract, folderOpeningPlugin } from "../index.js";
 
 const construct = vi.hoisted(() => vi.fn());
 
@@ -16,7 +16,7 @@ vi.mock("../../web/index.js", () => {
 
 test("host declaration provides a synchronous loader without activating it", () => {
   expect(folderOpeningPlugin.id).toBe("folder-opening");
-  expect(folderOpeningPlugin.provides).toEqual([folderOpeningContract]);
+  expect(folderOpeningPlugin.provides).toEqual([folderOpeningContract, repositoryCloneContract]);
   expect(folderOpeningPlugin).not.toHaveProperty("web");
   expect(construct).not.toHaveBeenCalled();
 

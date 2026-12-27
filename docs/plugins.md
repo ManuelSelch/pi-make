@@ -98,7 +98,7 @@ flowchart TD
 
 ## Features
 
-- [Folder opening](../plugins/folder-opening/docs/architecture.md) registers `folder-opening.open`. [FolderOpeningProvider](../plugins/folder-opening/src/web/stores/FolderOpeningProvider.tsx) owns dialog state; the command and picker read the same private context.
+- [Folder opening](../plugins/folder-opening/docs/architecture.md) registers **Open folder…** and **Clone repository…**. The plugin owns folder browsing and checkout creation on the selected server; the shell owns session creation and navigation.
 - The plugin owns its container, browsing client and error handling. Chat has no picker import, feature overlay field or folder RPC methods.
 - [File opening](../plugins/file-opening/README.md) owns its contract, host/filesystem implementation and browser request actions in a standalone workspace; transcript links are bound to the viewer plugin's `useFileLink` capability instead, and the shell composes no feature-specific opening logic.
 - [Chimes](../plugins/chimes/README.md) contributes `chimes.enabled` at `settings.feature-toggles`; its provider owns browser-local preferences, transition tracking and audio cleanup independently of Settings visibility.
