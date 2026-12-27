@@ -29,7 +29,7 @@ const registrySchema = z.array(repositorySetup).refine(setups => {
     unique(setups.map(({ scope }) => trackerProjectKey(scope)));
 }, "Factory needs distinct repositories, GitHub targets and Kaneo projects.");
 export type Config = z.infer<typeof targetSchema> & {
-  stateFile: string; worktrees: string; pipelineModule: string; remote: string; kaneoProjectId: string;
+  stateFile: string; worktrees: string; previousWorktrees: string; pipelineModule: string; remote: string; kaneoProjectId: string;
   factoryAssigneeId: string; reviewerId: string; statuses: HomeSetup["statuses"];
   pollMs: number; repairLimit: number; ciTimeoutMs: number;
 };
@@ -113,7 +113,9 @@ export function homePaths(agentDirectory = process.env.PI_CODING_AGENT_DIR || jo
       const repo = digest(setup.scope.repository).slice(0, 24);
       const pipelineModule = await realpath(join(agentDirectory, "extensions", "pipeline", "core", "pipeline.ts"));
       const config: Config = {
-        ...setup.target, stateFile: join(directory, `${binding}.json`), worktrees: join(directory, "worktrees", repo), pipelineModule,
+        ...setup.target, stateFile: join(directory, `${binding}.json`), pipelineModule,
+        worktrees: join(homedir(), ".worktrees", basename(setup.target.repository), "software-factory"),
+        previousWorktrees: join(directory, "worktrees", repo),
         remote: "origin", kaneoProjectId: setup.scope.projectId, factoryAssigneeId: setup.account, reviewerId: setup.reviewerId, statuses: setup.statuses,
         pollMs: 15_000, repairLimit: 2, ciTimeoutMs: 3_600_000,
       };

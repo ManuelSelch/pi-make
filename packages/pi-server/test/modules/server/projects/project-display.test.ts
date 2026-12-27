@@ -53,7 +53,7 @@ describe("project display path normalization", () => {
       assert.equal(formatProjectName('/work/project' + slashes), 'project');
       assert.equal(formatProjectDisplayPath('/home/project' + slashes, '/home' + slashes), '~/project');
       assert.equal(formatProjectName(slashes), '');
-    `], { encoding: "utf8", timeout: 10_000 });
+    `], { cwd: new URL("../../../../", import.meta.url), encoding: "utf8", timeout: 10_000 });
     expect(result.error).toBeUndefined();
     expect(result.status, result.stderr).toBe(0);
   }, 15_000);

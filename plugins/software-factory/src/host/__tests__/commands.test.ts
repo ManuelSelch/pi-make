@@ -1,14 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { expect, test } from "vitest";
 import { createCommands } from "../commands.js";
 import type { Config } from "../config.js";
 import type { Run } from "../state.js";
 
 async function setup() {
-  const root = await mkdtemp(join(tmpdir(), "factory-git-"));
+  const root = await mkdtemp(join(await realpath(tmpdir()), "factory-git-"));
   const repository = join(root, "repo");
   const remote = join(root, "bare");
   const raw = (...args: string[]) => execFileSync("git", args, { stdio: "pipe" }).toString().trim();
@@ -20,16 +21,43 @@ async function setup() {
   git("add", "feature.txt"); git("commit", "-m", "initial"); git("remote", "add", "origin", remote); git("push", "origin", "main");
   const pipelineModule = join(root, "fixture.ts");
   await writeFile(pipelineModule, 'export class Pipeline { constructor(readonly root: string) {} async run() { return [{suite:"unit", outcome:"passed"}]; } }');
-  const config: Config = { repository, stateFile: join(root, "state.json"), worktrees: join(root, "worktrees"), pipelineModule,
+  const config: Config = { repository, stateFile: join(root, "state.json"), worktrees: join(root, "worktrees"),
+    previousWorktrees: join(root, "old-worktrees"), pipelineModule,
     remote: "origin", branch: "main", githubRepository: "test/repo", ciWorkflow: "ci.yml", kaneoProjectId: "test", factoryAssigneeId: "factory", reviewerId: "reviewer",
     statuses: { todo: "todo", progress: "doing", review: "review", done: "done" },
     pollMs: 2000, repairLimit: 2, ciTimeoutMs: 60000,
   };
   const commands = createCommands(config, new AbortController().signal, async () => {});
   const item: Run = { id: "task", ticket: "T-1", title: "Test", step: "merge", since: 0, attempts: 0 };
-  return { root, repository, remote, git, raw, commands, item, pipelineModule };
+  return { root, repository, remote, git, raw, commands, item, config, pipelineModule };
 }
 
+test("uses readable, distinct branch and folder names with Git-safe slugs", async () => {
+  const f = await setup();
+  try {
+    const item = { ...f.item, title: "Improve Fólder / structure: @{now}.lock" };
+    const path = await f.commands.checkout(item);
+    expect(basename(path)).toMatch(/^T-1-improve-folder-structure-now-lock-[a-f0-9]{12}$/);
+    expect(path).toBe(join(f.config.worktrees, basename(path)));
+    expect(f.raw("-C", path, "branch", "--show-current")).toBe(`software-factory/${basename(path)}`);
+    const restarted = createCommands(f.config, new AbortController().signal, async () => {});
+    expect(await restarted.checkout({ ...item, worktree: path })).toBe(path);
+    expect(await f.commands.checkout({ ...item, id: "another-task" })).not.toBe(path);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("keeps a recorded Factory checkout at its original path without adopting it for a new run", async () => {
+  const f = await setup();
+  try {
+    const key = createHash("sha256").update(`${f.config.kaneoProjectId}\0${f.item.id}`).digest("hex").slice(0, 20);
+    const old = join(f.config.previousWorktrees, key);
+    await mkdir(f.config.previousWorktrees);
+    f.git("worktree", "add", "-b", `software-factory/${key}`, old, "main");
+    expect(await f.commands.checkout({ ...f.item, worktree: old })).toBe(old);
+    expect(await f.commands.checkout(f.item)).not.toBe(old);
+    await expect(f.commands.checkout({ ...f.item, id: "another-task", worktree: old })).rejects.toThrow("ownership check failed");
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
 test("uses a separate worktree, checks the integrated SHA, and reconciles repeat push", async () => {
   const f = await setup();
   try {
@@ -42,7 +70,7 @@ test("uses a separate worktree, checks the integrated SHA, and reconciles repeat
     await writeFile(join(path, "feature.txt"), "agent edit\n");
     const result = await f.commands.integrate(f.item);
     if (result.kind !== "ready") throw new Error("expected integrated candidate");
-    expect(await f.commands.check(path, result.candidate, f.item.id)).toEqual({ ok: true, detail: "" });
+    expect(await f.commands.check(path, result.candidate, f.item)).toEqual({ ok: true, detail: "" });
     expect(await f.commands.push(path, result.candidate)).toBe("accepted");
     expect(await f.commands.push(path, result.candidate)).toBe("accepted");
     expect(f.raw("-C", f.remote, "rev-parse", "main")).toBe(result.candidate.sha);
@@ -60,9 +88,9 @@ test("only the pipeline's typed busy error is returned as contention", async () 
     const failWith = (code: string) => writeFile(f.pipelineModule, `export class Pipeline { async run() { throw Object.assign(new Error('Cannot start'), { code: '${code}' }); } }`);
     await failWith("PI_PIPELINE_BUSY");
 
-    expect(await f.commands.check(path, result.candidate, f.item.id)).toEqual({ kind: "busy" });
+    expect(await f.commands.check(path, result.candidate, f.item)).toEqual({ kind: "busy" });
     await failWith("EACCES");
-    await expect(f.commands.check(path, result.candidate, f.item.id)).rejects.toThrow();
+    await expect(f.commands.check(path, result.candidate, f.item)).rejects.toThrow();
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
@@ -75,10 +103,10 @@ test("declines the old candidate when main advances and leaves conflicts in the 
     if (result.kind !== "ready") throw new Error("expected integrated candidate");
     await writeFile(join(f.repository, "feature.txt"), "human edit\n");
     f.git("commit", "-am", "human edit"); f.git("push", "origin", "main");
-    expect(await f.commands.check(path, result.candidate, f.item.id)).toEqual({ kind: "moved" });
+    expect(await f.commands.check(path, result.candidate, f.item)).toEqual({ kind: "moved" });
     expect(await f.commands.push(path, result.candidate)).toBe("moved");
     await writeFile(join(path, "feature.txt"), "unreviewed edit\n");
-    expect(await f.commands.check(path, result.candidate, f.item.id)).toEqual({ kind: "changed" });
+    expect(await f.commands.check(path, result.candidate, f.item)).toEqual({ kind: "changed" });
     expect(await f.commands.integrate({ ...f.item, candidate: result.candidate })).toEqual({ kind: "changed" });
     f.raw("-C", path, "restore", "feature.txt");
     expect(await f.commands.integrate(f.item)).toEqual({ kind: "conflict" });

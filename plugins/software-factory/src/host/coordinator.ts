@@ -23,7 +23,7 @@ export interface Ports {
   prompt(id: string, message: string): Promise<void>;
   prepareCiRepair?(path: string): Promise<void>;
   integrate(run: Run): Promise<{ kind: "conflict" } | { kind: "changed" } | { kind: "ready"; candidate: Candidate }>;
-  check(path: string, candidate: Candidate, id: string): Promise<{ ok: boolean; detail: string } | { kind: "busy" | "changed" | "moved" }>;
+  check(path: string, candidate: Candidate, run: Run): Promise<{ ok: boolean; detail: string } | { kind: "busy" | "changed" | "moved" }>;
   inspect(path: string, candidate: Candidate): Promise<string | null>;
   push(path: string, candidate: Candidate): Promise<"accepted" | "moved">;
   ci(sha: string): Promise<{ outcome: "waiting" | "green" | "red" | "unavailable"; url?: string; detail?: string }>;
@@ -160,7 +160,7 @@ export function createCoordinator(ports: Ports) {
       case "check": {
         if (!run.worktree || !run.candidate) return handoff(run, "The integrated candidate is missing.");
         let result: Awaited<ReturnType<Ports["check"]>>;
-        try { result = await ports.check(run.worktree, run.candidate, run.id); }
+        try { result = await ports.check(run.worktree, run.candidate, run); }
         catch { if (!stopped()) await handoff(run, checkUnavailable); return; }
         if (stopped()) return;
         if ("kind" in result && result.kind === "busy") {

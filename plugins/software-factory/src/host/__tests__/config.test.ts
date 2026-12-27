@@ -1,5 +1,5 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { canonicalGitHubRemote, homePaths, selectCiWorkflow, type HomeSetup } from "../config.js";
@@ -21,6 +21,21 @@ test("persists multiple repository bindings and rejects a duplicate target or ta
     await expect(settings.save([alpha, { ...beta, scope: { ...beta.scope, projectId: alpha.scope.projectId } }])).rejects.toThrow();
     expect(await settings.read()).toEqual([alpha, beta]);
   } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
+test("uses the normal worktree root and names it after the primary checkout, not the mapped checkout", async () => {
+  const agentDir = await mkdtemp(join(tmpdir(), "factory-config-"));
+  try {
+    const pipeline = join(agentDir, "extensions", "pipeline", "core");
+    await mkdir(pipeline, { recursive: true });
+    await writeFile(join(pipeline, "pipeline.ts"), "");
+    const { config } = await homePaths(agentDir).runtime({
+      target: { repository: join(agentDir, "repo"), branch: "main", githubRepository: "owner/repo", ciWorkflow: "ci.yml" },
+      scope: { instance: "kaneo", repository: join(agentDir, "linked-checkout"), workspaceId: "workspace", projectId: "project" },
+      account: "factory", reviewerId: "reviewer", statuses: { todo: "todo", progress: "doing", review: "review", done: "done" },
+    });
+    expect(config.worktrees).toBe(join(homedir(), ".worktrees", "repo", "software-factory"));
+  } finally { await rm(agentDir, { recursive: true, force: true }); }
 });
 
 test("identifies one actual push workflow for the default branch without guessing", () => {

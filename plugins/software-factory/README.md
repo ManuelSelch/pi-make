@@ -21,4 +21,5 @@
 - Review commits in pi-make; dragging the Kaneo card does not approve a push. The final normal Git push checks the advertised remote base against the approval and must fast-forward.
 - CI red means the commit is already on the remote branch. Every repair also requires fresh approval. Done requires green push CI on the exact commit.
 - The server can continue with pi-make closed. A restart reuses the saved candidate, approval, and session; an interrupted agent turn stops for review. Disable Factory before restarting or changing its Kaneo dependency.
+- New Factory checkouts live under `~/.worktrees/<repo>/software-factory/`. The folder and `software-factory/` branch use the ticket and title saved at claim time, plus a short task-specific suffix. Already-recorded checkouts stay where they are.
 - Keep one configured coordinator per repo across servers. The Factory retains worktrees for review; a worktree is not an OS sandbox. Use trusted tasks and a narrowly scoped identity, and do not expose an unauthenticated Home server.
