@@ -1,0 +1,9 @@
+{
+  "label": "Factory manual reload",
+  "revision": "1",
+  "status": "approved",
+  "approvedVariant": "workflow",
+  "variants": [{ "value": "workflow", "label": "Workflow toolbar" }],
+  "states": [{ "value": "idle", "label": "Idle" }, { "value": "error", "label": "Rate limited" }],
+  "toggles": []
+}

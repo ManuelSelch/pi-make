@@ -34,6 +34,10 @@ function fixture() {
   return {
     get control() { return control; }, restart() { control = createCoordinator(ports); },
     ports, checked, ci, inspect, push, runs, status: () => status, assignee: () => assigneeId, setStatus: (value: string) => { status = value; },
+    async start(count = 1) {
+      expect(await control.reloadQueue()).toBe(true);
+      for (let i = 1; i < count; i++) await control.tick();
+    },
     async tick(count = 1) { for (let i = 0; i < count; i++) await control.tick(); },
     async approve() {
       const review = await control.review("id");
@@ -70,12 +74,15 @@ function repository(count: number, workerLimit?: number) {
   return { ...f, get control() { return f.control; }, tasks };
 }
 
-test("dispatches five turns by default; overlapping polls never duplicate one and a sixth waits", async () => {
+test("starts up to five turns per reload; ticks never scan or admit the sixth", async () => {
   const f = repository(6);
   const gates = Array.from({ length: 5 }, deferred);
   const prompt = vi.fn(async (id: string) => { await gates[Number(id) - 1]?.pending; });
   f.ports.prompt = prompt;
-  await f.tick();
+  const queue = vi.spyOn(f.ports.tracker, "queue");
+  await f.tick(3);
+  expect(queue).not.toHaveBeenCalled();
+  await f.start();
   const active = f.tick();
   await vi.waitFor(() => expect(prompt).toHaveBeenCalledTimes(5));
   await Promise.all([f.tick(), f.tick()]);
@@ -86,9 +93,13 @@ test("dispatches five turns by default; overlapping polls never duplicate one an
   gates[0]!.release();
   await vi.waitFor(() => expect(f.runs[0]?.step).toBe("handoff"));
   await f.tick(2);
-  expect(prompt.mock.calls.map(([id]) => id)).toEqual(["1", "2", "3", "4", "5", "6"]);
+  expect(queue).toHaveBeenCalledTimes(1);
+  expect(prompt.mock.calls.map(([id]) => id)).toEqual(["1", "2", "3", "4", "5"]);
+  await f.start();
+  const next = f.tick();
+  await vi.waitFor(() => expect(prompt.mock.calls.map(([id]) => id)).toEqual(["1", "2", "3", "4", "5", "6"]));
   for (const gate of gates) gate.release();
-  await active;
+  await Promise.all([active, next]);
 });
 
 test("cancelling one of two active workers frees its slot without aborting the other", async () => {
@@ -100,7 +111,7 @@ test("cancelling one of two active workers frees its slot without aborting the o
     signal.addEventListener("abort", gate.release, { once: true });
     await gate.pending;
   };
-  await f.tick();
+  await f.start();
   const active = f.tick();
   try {
     await vi.waitFor(() => expect([...gates.keys()]).toEqual(["1", "2"]));
@@ -109,7 +120,7 @@ test("cancelling one of two active workers frees its slot without aborting the o
     await vi.waitFor(() => expect(f.control.board().recent).toMatchObject([{ id: "1", outcome: "cancelled" }]));
     expect(gates.get("1")?.signal.aborted).toBe(true);
     expect(gates.get("2")?.signal.aborted).toBe(false);
-    await f.tick();
+    await f.start();
     const next = f.tick();
     try {
       await vi.waitFor(() => expect([...gates.keys()]).toEqual(["1", "2", "3"]));
@@ -127,7 +138,8 @@ test("queues a reply behind an active turn at a configured limit without interru
       ? { kind: "question", detail: "Which option?" } : { kind: "ready" });
   });
   f.ports.prompt = prompt;
-  await f.tick(3);
+  await f.start(3);
+  await f.start();
   const active = f.tick();
   await vi.waitFor(() => expect(prompt).toHaveBeenCalledTimes(2));
   const record = vi.fn();
@@ -144,7 +156,7 @@ test("queues a reply behind an active turn at a configured limit without interru
 
 test("recovers an interrupted turn without replay and isolates an unrelated run failure", async () => {
   const f = repository(3);
-  await f.tick();
+  await f.start();
   Object.assign(f.runs[0]!, { inTurn: true, sessionId: "1" });
   const lookup = f.ports.tracker.lookup;
   f.ports.tracker.lookup = async id => {
@@ -174,7 +186,9 @@ test("serializes approvals on one target, rechecks a moved base, and does not wa
     return "accepted";
   });
   f.ci.mockImplementation(async () => { await ci.pending; return { outcome: "waiting" }; });
-  await f.tick(7);
+  await f.start(2);
+  await f.start(2);
+  await f.start(4);
   const approve = async (id: string) => {
     const review = await f.control.review(id);
     expect(await f.control.decide(id, review!.revision)).toBe(true);
@@ -192,6 +206,7 @@ test("serializes approvals on one target, rechecks a moved base, and does not wa
 
   const prompt = vi.spyOn(f.ports, "prompt");
   f.tasks.push(last);
+  await f.start();
   const checkingCi = f.tick();
   await vi.waitFor(() => expect(f.runs[1]?.step).toBe("merge"));
   await f.tick(3);
@@ -209,7 +224,7 @@ test("serializes approvals on one target, rechecks a moved base, and does not wa
 test("checkout uses the saved ticket and title even if the tracker changes them after claim", async () => {
   const f = fixture();
   const checkout = vi.spyOn(f.ports, "checkout");
-  await f.tick();
+  await f.start();
   f.ports.tracker.queue = async () => [{ id: "id", title: "Renamed", ticket: "NEW-7" }];
   f.restart();
   await f.tick();
@@ -220,7 +235,7 @@ test("a busy pipeline stays in local checks across restart and never counts as a
   const f = fixture();
   f.checked.mockResolvedValueOnce({ kind: "busy" });
 
-  await f.tick(4);
+  await f.start(4);
   expect(f.control.board().active[0]).toMatchObject({ phase: "Local checks", reason: expect.stringContaining("Waiting") });
   expect(f.runs[0]?.attempts).toBe(0);
   f.restart();
@@ -236,7 +251,7 @@ test("a persistent lock hands off with a retry after the deadline", async () => 
     now.mockReturnValue(1000);
     const f = fixture();
     f.checked.mockResolvedValue({ kind: "busy" });
-    await f.tick(4);
+    await f.start(4);
     now.mockReturnValue(1000 + 5 * 60_000);
 
     await f.tick(2);
@@ -251,7 +266,7 @@ test("retries PIC-33's saved pre-push handoff without another worker turn or pus
   const f = fixture();
   f.checked.mockRejectedValueOnce(new Error("pipeline busy"));
   const prompt = vi.spyOn(f.ports, "prompt");
-  await f.tick(5);
+  await f.start(5);
   f.restart();
 
   expect(f.control.board().active[0]?.canRetryChecks).toBe(true);
@@ -269,7 +284,7 @@ test.each(["moved", "changed"] as const)("revalidates a saved candidate before r
   const f = fixture();
   f.checked.mockRejectedValueOnce(new Error("pipeline busy")).mockResolvedValueOnce({ kind });
   const integrate = vi.spyOn(f.ports, "integrate");
-  await f.tick(5);
+  await f.start(5);
 
   expect(await f.control.retryChecks("id")).toBe(true);
   await f.tick(5);
@@ -282,7 +297,7 @@ test.each(["moved", "changed"] as const)("revalidates a saved candidate before r
 test("repairs locally then waits across a restart for approval before any push", async () => {
   const f = fixture();
   f.checked.mockResolvedValueOnce({ ok: false, detail: "unit failed" });
-  await f.tick(12);
+  await f.start(12);
   expect(f.checked).toHaveBeenCalledTimes(2);
   expect(f.push).not.toHaveBeenCalled();
   expect(f.status()).toBe("review");
@@ -301,7 +316,7 @@ test("repairs locally then waits across a restart for approval before any push",
 
 test("a moved base invalidates the approval and forces fresh checks and approval", async () => {
   const f = fixture();
-  await f.tick(8);
+  await f.start(8);
   const revision = await f.approve();
   f.push.mockResolvedValueOnce("moved");
   await f.tick(9);
@@ -316,7 +331,7 @@ test("a moved base invalidates the approval and forces fresh checks and approval
 
 test("a moved base while reviewing cannot be approved and returns to merge", async () => {
   const f = fixture();
-  await f.tick(8);
+  await f.start(8);
   const review = await f.control.review("id");
   f.inspect.mockResolvedValueOnce(null);
   expect(await f.control.decide("id", review!.revision)).toBe(false);
@@ -328,7 +343,7 @@ test("a moved base while reviewing cannot be approved and returns to merge", asy
 
 test("moving the Kaneo card cannot authorize a push", async () => {
   const f = fixture();
-  await f.tick(8);
+  await f.start(8);
   const review = await f.control.review("id");
   f.setStatus("doing");
   expect(await f.control.decide("id", review!.revision)).toBe(false);
@@ -339,7 +354,7 @@ test("moving the Kaneo card cannot authorize a push", async () => {
 
 test("feedback reopens the existing session and requires another approval", async () => {
   const f = fixture();
-  await f.tick(8);
+  await f.start(8);
   const review = await f.control.review("id");
   const runDuringFeedback = vi.fn();
   const original = f.ports.prompt;
@@ -363,7 +378,7 @@ test("red main CI repairs but cannot push a second time without fresh approval",
   const requests: string[] = [];
   f.ports.prompt = async (_id, message) => { requests.push(message); await f.control.report("session", { kind: "ready" }); };
   f.ports.prepareCiRepair = vi.fn(async () => {});
-  await f.tick(8);
+  await f.start(8);
   const old = await f.approve();
   await f.tick(12);
   expect(f.status()).toBe("review");
@@ -378,7 +393,7 @@ test("red main CI repairs but cannot push a second time without fresh approval",
 
 test("a failed persisted approval never authorizes a push", async () => {
   const f = fixture();
-  await f.tick(8);
+  await f.start(8);
   const review = await f.control.review("id");
   f.ports.save = async () => { if (f.runs[0]?.approval) throw new Error("storage offline"); };
   await expect(f.control.decide("id", review!.revision)).rejects.toThrow("storage offline");
@@ -389,7 +404,7 @@ test("a failed persisted approval never authorizes a push", async () => {
 
 test("a question accepts one exact reply while the turn is still running, then resumes the same repair", async () => {
   const f = fixture();
-  await f.tick();
+  await f.start();
   Object.assign(f.runs[0]!, { issue: "ci", returnedFrom: "CI on main", request: "Repair CI", turn: "implement" });
   const prepare = f.ports.prepareCiRepair = vi.fn(async () => {});
   const record = vi.fn();
@@ -423,7 +438,7 @@ test("a reply during tracker handoff is recorded before the tracker releases the
   f.ports.prompt = vi.fn(async (id, _message, _signal, hidden) => {
     await f.control.report(id, hidden ? { kind: "ready" } : { kind: "question", detail: "Question?" });
   });
-  await f.tick(2);
+  await f.start(2);
   const move = f.ports.tracker.move;
   let started!: () => void, release!: () => void;
   const handoffStarted = new Promise<void>(resolve => { started = resolve; });
@@ -445,7 +460,7 @@ test("cancelling a queued reply reports it in the session and prevents a resumed
   const f = fixture();
   const prompt = vi.fn(async (id: string) => { await f.control.report(id, { kind: "question", detail: "Question?" }); });
   f.ports.prompt = prompt;
-  await f.tick(3);
+  await f.start(3);
   expect(await f.control.answer("session", "/saved", "My reply", () => {})).toBe(true);
   expect(await f.control.cancelRun("id")).toBe(true);
   f.control.wakeReplies();
@@ -458,7 +473,7 @@ test("cancelling a queued reply reports it in the session and prevents a resumed
 test("a queued reply rejected because the task moved is reported to its session", async () => {
   const f = fixture();
   f.ports.prompt = async id => { await f.control.report(id, { kind: "question", detail: "Question?" }); };
-  await f.tick(3);
+  await f.start(3);
   expect(await f.control.answer("reopened", "/saved", "Answer", () => {})).toBe(true);
   f.setStatus("done");
   await f.tick();
@@ -473,7 +488,7 @@ test("questions hand off and resume, without exposing question text or approving
     if (!asked) { asked = true; await f.control.report("session", { kind: "question", detail: "Which behavior?" }); }
     else await f.control.report("session", { kind: "ready" });
   };
-  await f.tick(3);
+  await f.start(3);
   expect(f.status()).toBe("review");
   expect(f.assignee()).toBe("human");
   expect(f.control.board().active[0]?.issue).toBe("question");
@@ -493,7 +508,7 @@ test("cancelling an agent turn aborts only that turn and frees the worker for an
     started.resolve(signal);
     await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
   };
-  await f.tick();
+  await f.start();
   const tick = f.control.tick();
   const signal = await started.promise;
   expect(await f.control.removeRun("id")).toBe(false);
@@ -504,14 +519,14 @@ test("cancelling an agent turn aborts only that turn and frees the worker for an
   expect(f.control.board().recent).toMatchObject([{ id: "id", outcome: "cancelled", sessionId: "session", sessionPath: "/saved" }]);
   expect(f.runs[0]?.worktree).toBe("/work");
   f.ports.tracker.queue = async () => [{ id: "id", title: "First", ticket: "T-1" }, { id: "other", title: "Second", ticket: "T-2" }];
-  await f.tick();
+  await f.start();
   expect(f.control.board().active.map(run => run.id)).toEqual(["other"]);
   expect(f.checked).not.toHaveBeenCalled();
 });
 
 test("cancels a waiting run and hides it without making the task eligible after a restart", async () => {
   const f = fixture();
-  await f.tick(5);
+  await f.start(5);
   expect(f.control.board().active[0]?.issue).toBe("approval");
   expect(await f.control.cancelRun("id")).toBe(true);
   expect(await f.control.cancelRun("id")).toBe(false);
@@ -521,14 +536,14 @@ test("cancels a waiting run and hides it without making the task eligible after 
   f.setStatus("todo");
   f.ports.tracker.queue = async () => [{ id: "id", title: "First", ticket: "T-1" }];
   f.restart();
-  await f.tick(3);
+  await f.start(3);
   expect(f.control.board()).toMatchObject({ active: [], queue: [], recent: [] });
   expect(f.runs[0]).toMatchObject({ sessionPath: "/saved", worktree: "/work" });
 });
 
 test("cancelling an in-flight push waits for remote confirmation without polling CI", async () => {
   const f = fixture();
-  await f.tick(5);
+  await f.start(5);
   await f.approve();
   await f.tick();
   const started = resultGate<void>();
@@ -558,7 +573,7 @@ test("cancelling running local checks stops that pipeline and never requests app
     await new Promise<void>(resolve => signal!.addEventListener("abort", () => resolve(), { once: true }));
     return { ok: false, detail: "Aborted" };
   });
-  await f.tick(3);
+  await f.start(3);
   const tick = f.control.tick();
   const signal = await started.promise;
   expect(await f.control.cancelRun("id")).toBe(true);
@@ -573,7 +588,7 @@ test("cancelling running local checks stops that pipeline and never requests app
 
 test("explicit restart of a cancelled review creates a new run without reopening the old one", async () => {
   const f = fixture();
-  await f.tick(5);
+  await f.start(5);
   await f.control.cancelRun("id");
   const reclaims = await Promise.all([f.control.restartRun("id"), f.control.restartRun("id")]);
   expect(reclaims).toEqual([true, false]);

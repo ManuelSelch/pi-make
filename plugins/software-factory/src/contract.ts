@@ -55,6 +55,7 @@ export const factoryContract = defineRemoteContract({
     settings: { input: repository, output: selection },
     configure: { input: repository.extend({ account: z.string().min(1) }), output: selection },
     "remove-repository": { input: repository, output: z.enum(["removed", "in-use", "unavailable"]) },
+    "reload-queue": { input: repository, output: z.boolean() },
     "retry-checks": { input: actionInput(run), output: z.boolean() },
     "cancel-run": { input: actionInput(run), output: z.boolean() },
     "remove-run": { input: actionInput(run), output: z.boolean() },

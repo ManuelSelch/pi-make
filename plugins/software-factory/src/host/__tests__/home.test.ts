@@ -59,21 +59,35 @@ test("Home isolates same-ID runs and retains other repositories when a binding i
     }, directory);
     const host = await service.plugin.host!();
     let rpc!: RemoteContractImplementation<typeof factoryContract>;
+    const queue = vi.fn(async () => []);
+    const verify = vi.fn(({ projectPath }: { projectPath: string }) => {
+      const entry = [alpha, beta, delta].find(repo => repo.setup.target.repository === projectPath);
+      return Promise.resolve(entry ? { ...entry.setup, project: basename(projectPath), accounts: [{ id: "worker", name: "Pi" }] } : null);
+    });
     vi.useFakeTimers();
     await host.setup({
       signal: new AbortController().signal,
       provide: (_contract: unknown, methods: typeof rpc) => { rpc = methods; },
       consume: () => ({
         repositories: () => Promise.resolve([...repos, delta].map(repo => ({ projectPath: repo.setup.target.repository }))),
-        setup: ({ projectPath }: { projectPath: string }) => {
-          const entry = [alpha, beta, delta].find(repo => repo.setup.target.repository === projectPath);
-          return Promise.resolve(entry ? { ...entry.setup, project: basename(projectPath), accounts: [{ id: "worker", name: "Pi" }] } : null);
-        },
-        queue: () => Promise.resolve([]), lookup: () => Promise.resolve({ status: "review", assigneeId: "reviewer" }),
+        setup: verify, queue, lookup: () => Promise.resolve({ status: "review", assigneeId: "reviewer" }),
       }),
       onCleanup: (callback: () => void) => { cleanup = callback; },
     } as unknown as HostPluginContext);
-    await vi.advanceTimersByTimeAsync(15_000);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await rpc["home-board"]({});
+    expect(queue).not.toHaveBeenCalled();
+    expect(verify).not.toHaveBeenCalled();
+
+    expect(await Promise.all([
+      rpc["reload-queue"]({ repositoryId: alpha.repositoryId }),
+      rpc["reload-queue"]({ repositoryId: alpha.repositoryId }),
+    ])).toEqual([true, true]);
+    expect(queue).toHaveBeenCalledExactlyOnceWith({ scope: alpha.setup.scope, status: "todo", assignee: "worker" });
+    expect(await rpc["reload-queue"]({ repositoryId: gamma.repositoryId })).toBe(false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(queue).toHaveBeenCalledTimes(1);
+    expect(verify).toHaveBeenCalledTimes(2);
 
     const home = await rpc["home-board"]({});
     expect(home.repositories.map(repo => [repo.repository, repo.board.status])).toEqual([["example/alpha", "ready"], ["example/beta", "ready"], ["example/gamma", "unavailable"]]);

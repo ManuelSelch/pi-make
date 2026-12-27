@@ -20,6 +20,7 @@ export type HomeBoardProps = {
   openSession(run: SessionLink): void;
   runAction?(repo: HomeRepo, action: RunAction, id: string): Promise<boolean>;
   retryChecks(repo: HomeRepo, run: HomeRun): Promise<boolean>;
+  reloadQueue(repositoryId: string): Promise<boolean>;
 };
 
 function RunLabel({ repository, run }: { repository: string; run: Board["queue"][number] }) {
@@ -82,11 +83,22 @@ function RunLane({ repo, run, openReview, openSession, retryChecks, runAction }:
 }
 
 export function FactoryHomeBoard({ snapshot, ...actions }: HomeBoardProps) {
-  const { runAction, openSession } = actions;
+  const { runAction, openSession, reloadQueue } = actions;
   const [selectedRepo, selectRepo] = useState(repoFilterDefault);
   const [status, setStatus] = useState(statuses[0]!);
-  const repoFilter = snapshot.repositories.some(repo => selectedRepo === repo.repositoryId) ? selectedRepo : repoFilterDefault;
+  const [reloading, setReloading] = useState(false);
+  const [reloadFailed, setReloadFailed] = useState(false);
+  const repoFilter = snapshot.repositories.length === 1 ? snapshot.repositories[0]!.repositoryId
+    : snapshot.repositories.some(repo => selectedRepo === repo.repositoryId) ? selectedRepo : repoFilterDefault;
   const repos = snapshot.repositories.filter(repo => repoFilter === repoFilterDefault || repo.repositoryId === repoFilter);
+  const reload = async () => {
+    if (reloading || repoFilter === repoFilterDefault) return;
+    setReloading(true);
+    setReloadFailed(false);
+    try { setReloadFailed(!await reloadQueue(repoFilter)); }
+    catch { setReloadFailed(true); }
+    finally { setReloading(false); }
+  };
   const runs = repos.flatMap(repo => repo.board.active.map(run => ({ repo, run })));
   const visible = [...runs.filter(({ run }) => needsAttention(run) && (status === statuses[0] || status === statuses[1])),
     ...runs.filter(({ run }) => !needsAttention(run) && (status === statuses[0] || status === statuses[2]))];
@@ -96,13 +108,21 @@ export function FactoryHomeBoard({ snapshot, ...actions }: HomeBoardProps) {
     <style>{homeStyles}</style>
     <Stack gap="md">
       {!!snapshot.repositories.length && <Group gap="xs">
-        <Select aria-label="Repository" data={[{ value: repoFilterDefault, label: "All repositories" }, ...snapshot.repositories.map(repo => ({ value: repo.repositoryId, label: repo.repository }))]} value={repoFilter} onChange={value => selectRepo(value ?? repoFilterDefault)} allowDeselect={false}/>
+        <Select aria-label="Repository" data={[
+          ...(snapshot.repositories.length > 1 ? [{ value: repoFilterDefault, label: "All repositories" }] : []),
+          ...snapshot.repositories.map(repo => ({ value: repo.repositoryId, label: repo.repository })),
+        ]} value={repoFilter} onChange={value => { selectRepo(value ?? repoFilterDefault); setReloadFailed(false); }} disabled={reloading} allowDeselect={false}/>
+        <ActionIcon aria-label="Reload Factory queue" variant="subtle" color="gray" size="input-sm" onClick={() => { void reload(); }}
+          loading={reloading} disabled={repoFilter === repoFilterDefault || snapshot.status !== "ready"}>
+          <IconRefresh size={17} aria-hidden/>
+        </ActionIcon>
         <Select aria-label="Status" data={statuses} value={status} onChange={value => setStatus(value ?? statuses[0]!)} allowDeselect={false}/>
       </Group>}
+      {reloadFailed && <Text role="status" c="orange" size="sm">Could not reload the Factory queue. Try again later.</Text>}
       {snapshot.status === "unavailable" && <Text role="status" c="orange" size="sm">Factory could not load its repositories.</Text>}
       {repos.filter(repo => repo.board.status === "unavailable").map(repo => <Text key={repo.repositoryId} role="status" c="orange" size="sm">{repo.repository} is unavailable.</Text>)}
       {!visible.length && !queued.length && !recent.length && snapshot.status === "ready" && <Text size="sm" c="dimmed">
-        {!repos.length ? "Configure Factory from a session in a mapped repository." : repoFilter !== repoFilterDefault || status !== statuses[0] ? "No runs match these filters." : "No Factory runs yet."}
+        {!repos.length ? "Configure Factory from a session in a mapped repository." : (snapshot.repositories.length > 1 && repoFilter !== repoFilterDefault) || status !== statuses[0] ? "No runs match these filters." : "No Factory runs yet."}
       </Text>}
       {!!visible.length && <section className="sf-home-panel sf-home-scroll" aria-label="Active run graph" tabIndex={0}>
         <div className="sf-home-grid">

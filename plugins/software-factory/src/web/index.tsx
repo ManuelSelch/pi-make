@@ -53,7 +53,10 @@ function ConnectedHome({ host }: { host: PluginUIHost }) {
   }, [connected, request, refreshKey]);
   if (!connected || !snapshot) return <FactoryHomeSection><Text role="status" size="sm" c="dimmed">{connected ? "Loading factory…" : "Factory server disconnected."}</Text></FactoryHomeSection>;
   return <>
-    <FactoryHomeOverview snapshot={snapshot} runAction={(repo, action, id) => submitRunAction(request, refresh, { repositoryId: repo.repositoryId }, action, id)} openSession={run => openRunSession(host, run)} openReview={(repo, run) => setReview({ id: run.id, repositoryId: repo.repositoryId, repository: repo.repository })} retryChecks={async (repo, run) => {
+    <FactoryHomeOverview snapshot={snapshot} reloadQueue={async repositoryId => {
+      try { return await request(client => client.plugin(factoryContract)["reload-queue"]({ repositoryId })); }
+      finally { refresh(); }
+    }} runAction={(repo, action, id) => submitRunAction(request, refresh, { repositoryId: repo.repositoryId }, action, id)} openSession={run => openRunSession(host, run)} openReview={(repo, run) => setReview({ id: run.id, repositoryId: repo.repositoryId, repository: repo.repository })} retryChecks={async (repo, run) => {
       try { return await request(client => client.plugin(factoryContract)["retry-checks"]({ repositoryId: repo.repositoryId, id: run.id })); }
       finally { refresh(); }
     }}/>

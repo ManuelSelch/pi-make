@@ -52,7 +52,7 @@ const kickoff = "Work on the assigned task in this worktree only. Do not push, m
 export function createCoordinator(ports: Ports) {
   let queue: Task[] = [];
   let available = true;
-  let polling = false;
+  let reloading = false;
   let storageFailed = false;
   // A registry has exactly one coordinator per GitHub target.
   let pushing = false;
@@ -398,39 +398,40 @@ export function createCoordinator(ports: Ports) {
       await save();
       return true;
     },
-    canReconfigure: () => !polling && !busy.size && !settling.size && !accepting.size && ports.runs.every(run => ended(run) || run.step === "review"),
+    canReconfigure: () => !reloading && !busy.size && !settling.size && !accepting.size && ports.runs.every(run => ended(run) || run.step === "review"),
+    needsTick: () => !stopped() && ports.runs.some(run => canDispatch(run) || (run.step === "cancelling" && !busy.has(run) && !settling.has(run))),
     wakeReplies,
     async tick() {
       if (stopped()) return;
-      let refreshed = false;
-      if (!polling) {
-        polling = true;
-        try {
-          queue = await ports.tracker.queue(rules.todo, rules.factory);
-          available = refreshed = true;
-        } catch { available = false; }
-        finally { polling = false; }
-      }
-      if (stopped()) { available = false; return; }
       const operations = ports.runs.filter(run => run.step === "cancelling").map(settleCancellation);
       for (const run of [...ports.runs].sort((a, b) => a.since - b.since)) {
         if (canDispatch(run)) operations.push(dispatch(run));
       }
-      if (refreshed) {
-        // Leave unadmitted tasks on the tracker queue. Existing ready and resuming runs go first.
+      await Promise.all(operations);
+    },
+    async reloadQueue() {
+      if (stopped() || reloading) return false;
+      reloading = true;
+      try {
+        queue = await ports.tracker.queue(rules.todo, rules.factory);
+        if (stopped()) return false;
+        // Keep capacity for existing ready and resuming runs. Leftovers need another reload.
         const pending = ports.runs.filter(run => !coolingDown(run) && !workers.has(run) && (run.step === "claim" ||
           needsTurn(run) || (run.step === "resume" && (run.resumeTo ?? "implement") === "implement"))).length;
         let open = workerLimit - workers.size - pending;
+        const claims: Promise<void>[] = [];
         for (const task of queue) {
           if (open <= 0) break;
           if (taskRecorded(task)) continue;
           const run: Run = { ...task, step: "claim", since: Date.now(), attempts: 0 };
           ports.runs.push(run);
-          operations.push(dispatch(run, true));
+          claims.push(dispatch(run, true));
           open--;
         }
-      }
-      await Promise.all(operations);
+        await Promise.all(claims);
+        return !stopped();
+      } catch { return false; }
+      finally { reloading = false; }
     },
     managesTurn(id: string) { return !stopped() && ports.runs.some(run => workers.has(run) && run.sessionId === id && run.inTurn && run.step === "implement"); },
     async report(id: string, report: Report) {

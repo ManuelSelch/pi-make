@@ -20,7 +20,10 @@ export interface FactoryServices {
 const empty = (status: Board["status"]): Board => ({ status, branch: "main", active: [], queue: [], recent: [] });
 const missing = (kind: Selection["kind"]): Selection => ({ kind, accounts: [] });
 type Kaneo = RemoteContractClient<typeof kaneoFactoryContract>;
-type ActiveSetup = { loop: ReturnType<typeof createCoordinator>; matches: (path: string) => Promise<boolean>; wake(): void; stop(): void; verified(): boolean };
+type ActiveSetup = {
+  loop: ReturnType<typeof createCoordinator>; matches: (path: string) => Promise<boolean>; wake(): void; stop(): void;
+  ensureVerified(): Promise<boolean>; verificationFailed(): boolean; reloadQueue(): Promise<boolean>;
+};
 
 export function createFactoryPlugin(services: FactoryServices, agentDirectory?: string) {
   const active = new Map<string, ActiveSetup>();
@@ -75,7 +78,9 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
         const commands = createCommands(config, controller.signal);
         const tracker = trackerFor(kaneo, setup.scope);
         let verified = false;
-        let verifying = false;
+        let verificationFailed = false;
+        let verifying: Promise<void> | undefined;
+        let reload: Promise<boolean> | undefined;
         const loop = createCoordinator({
           ...store, ...commands, tracker, stopped: () => context.signal.aborted || controller.signal.aborted,
           describe() { return { ...config.statuses, branch: config.branch, target: `${config.remote}/${config.branch}`, factory: config.factoryAssigneeId, reviewer: config.reviewerId, retries: config.repairLimit, ciTimeoutMs: config.ciTimeoutMs, workerLimit: config.workerLimit }; },
@@ -103,24 +108,35 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
             }
           },
         });
+        const live = () => reconfiguring !== id && !controller.signal.aborted && !context.signal.aborted;
+        async function verify() {
+          try {
+            const current = await kaneo.setup({ projectPath: config.repository });
+            verified = !!current && sameScope(current.scope, setup.scope) && current.reviewerId === setup.reviewerId &&
+              current.accounts.some(account => account.id === setup.account) && JSON.stringify(current.statuses) === JSON.stringify(setup.statuses);
+          } catch { verified = false; }
+          verificationFailed = !verified;
+        }
+        async function ensureVerified() {
+          if (!live()) return false;
+          if (!verified) {
+            verifying ??= verify().finally(() => { verifying = undefined; });
+            await verifying;
+          }
+          return verified && live();
+        }
+        async function tick() {
+          if (loop.needsTick() && await ensureVerified()) await loop.tick();
+        }
         const timer = setInterval(() => { void tick(); }, config.pollMs);
         timer.unref();
-        async function tick() {
-          if (reconfiguring === id || controller.signal.aborted || context.signal.aborted) return;
-          if (!verified) {
-            if (verifying) return;
-            verifying = true;
-            try {
-              const current = await kaneo.setup({ projectPath: config.repository });
-              verified = !!current && sameScope(current.scope, setup.scope) && current.reviewerId === setup.reviewerId &&
-                current.accounts.some(account => account.id === setup.account) && JSON.stringify(current.statuses) === JSON.stringify(setup.statuses);
-            } catch { verified = false; }
-            finally { verifying = false; }
-          }
-          if (verified && reconfiguring !== id && !controller.signal.aborted && !context.signal.aborted) await loop.tick();
-        }
-        const ready = () => verified && reconfiguring !== id && !controller.signal.aborted && !context.signal.aborted;
-        return { loop, matches: commands.inRepository, wake: () => { if (ready()) loop.wakeReplies(); }, verified: ready, stop: () => { controller.abort(); clearInterval(timer); } };
+        return {
+          loop, matches: commands.inRepository, ensureVerified, verificationFailed: () => verificationFailed,
+          wake: () => { if (verified && live()) loop.wakeReplies(); },
+          reloadQueue: () => reload ??= (async () => await ensureVerified() && await loop.reloadQueue())()
+            .finally(() => { reload = undefined; }),
+          stop: () => { controller.abort(); clearInterval(timer); },
+        };
       }
       async function scope(input: RunScope) {
         if ("repositoryId" in input) return active.get(input.repositoryId);
@@ -132,7 +148,7 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
       function boardFor(current?: ActiveSetup): Board {
         if (!current) return empty("unavailable");
         const board = current.loop.board();
-        return current.verified() ? board : { ...board, status: "unavailable" };
+        return current.verificationFailed() ? { ...board, status: "unavailable" } : board;
       }
       const selection = (setup: Awaited<ReturnType<Kaneo["setup"]>>, target: HomeSetup["target"], account?: string): Selection => setup ? {
         kind: "ready", repository: target.githubRepository, project: setup.project, branch: target.branch, accounts: setup.accounts,
@@ -239,9 +255,12 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
           } catch { return "unavailable"; }
           finally { configuring = false; reconfiguring = undefined; }
         },
+        async "reload-queue"({ repositoryId }) {
+          return await active.get(repositoryId)?.reloadQueue() ?? false;
+        },
         async "retry-checks"({ id, ...input }) {
           const current = await scope(input);
-          return current?.verified() ? current.loop.retryChecks(id).catch(() => false) : false;
+          return current && await current.ensureVerified() ? current.loop.retryChecks(id).catch(() => false) : false;
         },
         async "cancel-run"({ id, ...input }) {
           return await (await scope(input))?.loop.cancelRun(id).catch(() => false) ?? false;
@@ -251,19 +270,19 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
         },
         async "restart-run"({ id, ...input }) {
           const current = await scope(input);
-          return current?.verified() ? current.loop.restartRun(id).catch(() => false) : false;
+          return current && await current.ensureVerified() ? current.loop.restartRun(id).catch(() => false) : false;
         },
         async review({ id, ...input }) {
           const current = await scope(input);
-          return current?.verified() ? current.loop.review(id).catch(() => null) : null;
+          return current && await current.ensureVerified() ? current.loop.review(id).catch(() => null) : null;
         },
         async approve({ id, revision, ...input }) {
           const current = await scope(input);
-          return current?.verified() ? current.loop.decide(id, revision).catch(() => false) : false;
+          return current && await current.ensureVerified() ? current.loop.decide(id, revision).catch(() => false) : false;
         },
         async "request-changes"({ id, revision, feedback, ...input }) {
           const current = await scope(input);
-          return current?.verified() ? current.loop.decide(id, revision, feedback).catch(() => false) : false;
+          return current && await current.ensureVerified() ? current.loop.decide(id, revision, feedback).catch(() => false) : false;
         },
       });
       try {
