@@ -9,10 +9,14 @@ export const boardSchema = z.object({
   active: z.array(task.extend({
     phase: z.enum(phases), since: z.number(), issue: z.enum(["local", "ci", "merge", "question", "approval", "review"]).optional(),
     returnedFrom: z.enum(["Merge", "Local checks", "Approval", "CI on main"]).optional(),
-    canRetryChecks: z.boolean().optional(), reason: z.string().max(800).optional(), sessionId: z.string().optional(), sessionPath: z.string().optional(), ciUrl: z.string().url().optional(),
+    cancelling: z.boolean().optional(), confirmingPush: z.boolean().optional(), canRetryChecks: z.boolean().optional(), reason: z.string().max(800).optional(), sessionId: z.string().optional(), sessionPath: z.string().optional(), ciUrl: z.string().url().optional(),
   })),
   queue: z.array(task),
-  recent: z.array(task.extend({ since: z.number(), ciUrl: z.string().url().optional() })),
+  recent: z.array(task.extend({
+    outcome: z.enum(["done", "cancelled"]), since: z.number(), ciUrl: z.string().url().optional(),
+    sessionId: z.string().optional(), sessionPath: z.string().optional(), canRestart: z.boolean().optional(),
+    pushOutcome: z.enum(["published", "not-published"]).optional(),
+  })),
 });
 export type Board = z.infer<typeof boardSchema>;
 const repositoryBoard = z.object({ repositoryId: z.string().min(1), repository: z.string(), board: boardSchema });
@@ -42,7 +46,7 @@ const actionInput = <T extends z.ZodRawShape>(shape: T) => z.union([session.exte
 const run = { id: z.string().min(1) };
 const candidate = { ...run, revision: z.string().uuid() };
 export const factoryContract = defineRemoteContract({
-  id: "software-factory", version: 4,
+  id: "software-factory", version: 5,
   methods: {
     board: { input: session, output: boardSchema },
     "home-board": { input: z.object({}), output: homeBoard },
@@ -51,6 +55,9 @@ export const factoryContract = defineRemoteContract({
     configure: { input: repository.extend({ account: z.string().min(1) }), output: selection },
     "remove-repository": { input: repository, output: z.enum(["removed", "in-use", "unavailable"]) },
     "retry-checks": { input: actionInput(run), output: z.boolean() },
+    "cancel-run": { input: actionInput(run), output: z.boolean() },
+    "remove-run": { input: actionInput(run), output: z.boolean() },
+    "restart-run": { input: actionInput(run), output: z.boolean() },
     review: { input: actionInput(run), output: review.nullable() },
     approve: { input: actionInput(candidate), output: z.boolean() },
     "request-changes": { input: actionInput({ ...candidate, feedback: z.string().trim().min(1).max(10_000) }), output: z.boolean() },

@@ -11,7 +11,11 @@ export const reportSchema = z.discriminatedUnion("kind", [
 ]);
 export type Report = z.infer<typeof reportSchema>;
 const state = task.extend({
-  step: z.enum(["claim", "implement", "merge", "check", "approval", "push", "ci", "complete", "handoff", "blocked", "resume", "review", "done"]),
+  step: z.enum(["claim", "implement", "merge", "check", "approval", "push", "ci", "complete", "handoff", "blocked", "resume", "review", "done", "cancelling", "cancelled"]),
+  attemptId: z.string().uuid().optional(),
+  hidden: z.literal(true).optional(),
+  confirmPush: z.literal(true).optional(),
+  pushOutcome: z.enum(["published", "not-published"]).optional(),
   since: z.number(), attempts: z.number().int().nonnegative(),
   worktree: z.string().optional(), sessionId: z.string().optional(), sessionPath: z.string().optional(),
   turn: z.enum(["implement", "merge"]).optional(), inTurn: z.boolean().optional(), report: reportSchema.optional(),
@@ -26,7 +30,8 @@ const state = task.extend({
   approval: z.object({ revision: z.string().uuid(), sha: z.string(), base: z.string() }).optional(),
 });
 export type Run = z.infer<typeof state>;
-const stateFile = z.object({ binding: z.string(), runs: z.array(state) });
+const stateFile = z.object({ binding: z.string(), runs: z.array(state).refine(runs =>
+  new Set(runs.map(run => run.id)).size === runs.length, "Duplicate Factory runs.") });
 
 export async function writePrivateJson(file: string, body: string) {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });
@@ -50,7 +55,8 @@ export async function openStore(file: string, binding: string) {
     runs: saved.runs,
     save() {
       const body = JSON.stringify(saved);
-      const operation = writes.catch(() => undefined).then(() => writePrivateJson(file, body));
+      // Later snapshots may include an unpersisted transition; never publish them after a write failure.
+      const operation = writes.then(() => writePrivateJson(file, body));
       writes = operation;
       return operation;
     },

@@ -38,9 +38,20 @@ process.stdout.write(JSON.stringify(results));
 export function createCommands(config: Config, signal: AbortSignal, verifyTarget?: () => Promise<void>) {
   const remoteRef = `refs/software-factory/${digest(`${config.remote}\0${config.branch}`).slice(0, 20)}`;
   const taskKey = (id: string) => digest(`${config.kaneoProjectId}\0${id}`);
-  const run = async (command: string, args: string[], cwd: string, timeout = 60_000) => (await exec(command, args, {
-    cwd, signal, timeout, maxBuffer: 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
-  })).stdout.trim();
+  async function run(command: string, args: string[], cwd: string, timeout = 60_000, operation?: AbortSignal, waitForStop = false) {
+    const cancellation = operation ? AbortSignal.any([signal, operation]) : signal;
+    cancellation.throwIfAborted();
+    const running = exec(command, args, {
+      cwd, signal: waitForStop ? undefined : cancellation, timeout, maxBuffer: 1024 * 1024,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
+    });
+    // The local pipeline runner handles SIGTERM, cancels and reaps its child jobs.
+    // Wait for that runner to close rather than resolving as soon as the signal is sent.
+    const abort = () => { running.child.kill("SIGTERM"); };
+    if (waitForStop) cancellation.addEventListener("abort", abort, { once: true });
+    try { return (await running).stdout.trim(); }
+    finally { if (waitForStop) cancellation.removeEventListener("abort", abort); }
+  }
   const git = (cwd: string, ...args: string[]) => run("git", ["-c", "core.hooksPath=/dev/null", ...args], cwd);
   const gitCommon = async (path: string) => realpath(await git(path, "rev-parse", "--path-format=absolute", "--git-common-dir"));
   async function verifyRemote() {
@@ -51,10 +62,16 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
     ]);
     if ([remote, push].some(url => canonicalGitHubRemote(url) !== config.githubRepository)) throw new Error("The configured GitHub origin changed.");
   }
-  async function fetchBase() {
-    await verifyRemote();
-    await git(config.repository, "fetch", "--no-tags", "--", config.remote, `+refs/heads/${config.branch}:${remoteRef}`);
-    return sha.parse(await git(config.repository, "rev-parse", remoteRef));
+  let fetching = Promise.resolve();
+  function fetchBase() {
+    // All worktrees share this ref. Read it before another fetch can replace it.
+    const operation = fetching.then(async () => {
+      await verifyRemote();
+      await git(config.repository, "fetch", "--no-tags", "--no-write-fetch-head", "--", config.remote, `+refs/heads/${config.branch}:${remoteRef}`);
+      return sha.parse(await git(config.repository, "rev-parse", remoteRef));
+    });
+    fetching = operation.then(() => undefined, () => undefined);
+    return operation;
   }
   async function ancestor(a: string, b: string, path: string) {
     return git(path, "merge-base", "--is-ancestor", a, b).then(() => true, error => {
@@ -70,7 +87,7 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
     if (!await currentCandidate(path, candidate)) throw new Error("Factory candidate changed after it was sealed.");
   }
   function taskCheckout(item: Run) {
-    const key = taskKey(item.id);
+    const key = taskKey(item.attemptId ? `${item.id}\0${item.attemptId}` : item.id);
     const previous = key.slice(0, 20);
     // Keep already-recorded checkouts in place; never discover or create one in the old root.
     if (item.worktree && basename(item.worktree) === previous) return { root: config.previousWorktrees, name: previous };
@@ -90,7 +107,7 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
     });
     return expected;
   }
-  const ports: Pick<Ports, "checkout" | "prepareCiRepair" | "integrate" | "check" | "inspect" | "push" | "ci"> = {
+  const ports: Pick<Ports, "checkout" | "prepareCiRepair" | "integrate" | "check" | "inspect" | "push" | "published" | "ci"> = {
     async checkout(item) {
       const { root, name } = taskCheckout(item);
       if (item.worktree) return markWorktree(item, item.worktree);
@@ -130,7 +147,7 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       await assertCandidate(path, candidate);
       return { kind: "ready", candidate };
     },
-    async check(path, candidate, item) {
+    async check(path, candidate, item, operation) {
       await markWorktree(item, path);
       if (!await currentCandidate(path, candidate)) return { kind: "changed" };
       if (await fetchBase() !== candidate.base) return { kind: "moved" };
@@ -138,7 +155,8 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       // Fail closed on modified pipeline definitions, even if an old approval exists for the new contents.
       if (await git(path, "diff", "--name-only", candidate.base, candidate.sha, "--", ".pi/pipeline.yaml", ".github/workflows"))
         throw new Error("Pipeline or GitHub Actions definition changed.");
-      const raw = await run(process.execPath, ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e", pipelineRunner, config.pipelineModule], path, 1_800_000);
+      operation?.throwIfAborted();
+      const raw = await run(process.execPath, ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e", pipelineRunner, config.pipelineModule], path, 1_800_000, operation, true);
       const output: unknown = JSON.parse(raw);
       if (output === null) return { kind: "busy" };
       const results = z.array(pipelineResult).min(1).parse(output);
@@ -152,7 +170,14 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       if (Buffer.byteLength(patch) > 160_000) throw new Error("The full review diff exceeds the Factory limit.");
       return patch;
     },
-    async push(path, candidate) {
+    async published(commit) {
+      // Confirmation can continue while another run uses the repository's normal base ref.
+      const ref = `${remoteRef}-cancellation`;
+      await verifyRemote();
+      await git(config.repository, "fetch", "--no-tags", "--no-write-fetch-head", "--", config.remote, `+refs/heads/${config.branch}:${ref}`);
+      return ancestor(commit, sha.parse(await git(config.repository, "rev-parse", ref)), config.repository);
+    },
+    async push(path, candidate, operation) {
       const current = await fetchBase();
       if (await ancestor(candidate.sha, current, path)) return "accepted";
       if (current !== candidate.base || !await currentCandidate(path, candidate)) return "moved";
@@ -170,8 +195,11 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
         ].join("\n") + "\n";
         await writeFile(join(hooks, "pre-push"), hook, { mode: 0o700 });
         await verifyRemote();
+        operation?.throwIfAborted();
+        // Do not abort git push once started. The caller reconciles against the remote after it settles.
         await run("git", ["-c", `core.hooksPath=${hooks}`, "push", "--", config.remote, `${candidate.sha}:${target}`], path);
       } catch (error) {
+        if (operation?.aborted) throw error;
         const latest = await fetchBase();
         if (await ancestor(candidate.sha, latest, path)) return "accepted";
         if (latest !== current) return "moved";
@@ -179,16 +207,18 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       } finally { await rm(hooks, { recursive: true, force: true }); }
       return "accepted";
     },
-    async ci(commit) {
+    async ci(commit, operation) {
+      operation?.throwIfAborted();
       const json = await run("gh", ["run", "list", "--repo", config.githubRepository, "--branch", config.branch, "--workflow", config.ciWorkflow,
-        "--commit", commit, "--event", "push", "--limit", "20", "--json", "status,conclusion,url,headSha,databaseId"], config.repository);
+        "--commit", commit, "--event", "push", "--limit", "20", "--json", "status,conclusion,url,headSha,databaseId"], config.repository, 60_000, operation);
       const match = ciResult.parse(JSON.parse(json)).filter(result => result.headSha === commit).sort((a, b) => b.databaseId - a.databaseId)[0];
       if (!match) return { outcome: "waiting" };
       const url = new URL(match.url);
       if (url.origin !== "https://github.com" || !url.pathname.toLowerCase().startsWith(`/${config.githubRepository.toLowerCase()}/actions/runs/`)) throw new Error("Unexpected CI origin or repository.");
       if (match.status !== "completed") return { outcome: "waiting", url: url.href };
       if (match.conclusion !== "failure") return { url: url.href, outcome: match.conclusion === "success" ? "green" : "unavailable" };
-      const detail = await run("gh", ["run", "view", String(match.databaseId), "--repo", config.githubRepository, "--log-failed"], config.repository)
+      operation?.throwIfAborted();
+      const detail = await run("gh", ["run", "view", String(match.databaseId), "--repo", config.githubRepository, "--log-failed"], config.repository, 60_000, operation)
         .then(log => log.slice(-6500), () => "");
       return { url: url.href, outcome: "red", detail };
     },

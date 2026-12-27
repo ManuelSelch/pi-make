@@ -69,10 +69,16 @@ export class WebSocketTransport {
   async openPluginSession(sessionPath: string): Promise<string> {
     return this.publishPluginSession(await this.chat.openSession(sessionPath));
   }
-  async runPluginSessionTurn(id: string, message: string): Promise<void> {
+  async runPluginSessionTurn(id: string, message: string, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     const raw = this.publisher.rawId(id);
+    const abort = () => { void Promise.resolve().then(() => this.chat.abort(raw)).catch(() => undefined); };
+    signal?.addEventListener("abort", abort, { once: true });
     try { await this.chat.prompt(raw, message); }
-    finally { void this.publisher.refreshAfterSessionWork(raw).catch(() => undefined); }
+    finally {
+      signal?.removeEventListener("abort", abort);
+      void this.publisher.refreshAfterSessionWork(raw).catch(() => undefined);
+    }
   }
   private async publishPluginSession(raw: string): Promise<string> {
     const id = this.publisher.wireId(raw);

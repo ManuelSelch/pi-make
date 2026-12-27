@@ -1,7 +1,8 @@
 # Software Factory
 
-- One opt-in Pi Home plugin runs an independent coordinator and one worker per configured repository. Repositories can work in parallel. Each pushes directly to its GitHub default branch after human approval; no PRs.
-- **Home → Factory** shows active stage counts and **Needs you** alongside session Activity. Open code review or an agent discussion directly. **Show full workflow** reveals active task lanes, repository and status filters, queue, and recent completions. A return branch appears only when a task takes it. The transcript-side Factory panel stays scoped to the current repository.
+- Each configured repository has an independent coordinator and defaults to five workers. A run is one execution of a task; a worker executes one agent turn in that run's isolated worktree. Extra tasks wait when all workers are busy.
+- Waiting for a reply, push approval, or GitHub CI does not occupy a worker. Resumed agent turns use available slots without interrupting active turns.
+- **Home → Factory** shows active stage counts and **Needs you** alongside session Activity. Open code review or an agent discussion directly. **Show full workflow** reveals active task lanes, repository and status filters, queue, and run history. A return branch appears only when a task takes it. The transcript-side Factory panel stays scoped to the current repository.
 - Assign a Kaneo Todo to the selected factory account. The Factory starts a Pi session in a task worktree, integrates the candidate, runs the approved local Pi pipeline, and pauses for review. A green local run does not publish.
 - **Review changes** shows the checked commit and target. **Approve push** authorizes only that SHA and base. **Request changes** sends feedback back to the same Pi session. A changed candidate or remote base requires fresh checks and approval.
 - A question moves the task to Kaneo **In review** and releases the worker; use the Factory session icon to read and answer it. Question text is not in the board RPC.
@@ -13,12 +14,20 @@
 3. The repo must use a GitHub `origin` for fetch and push and have one discoverable push workflow for the default branch. Tags-only workflows are ignored; ambiguous branch filters, path-filtered push workflows, or multiple applicable workflows stop setup instead of guessing. Configure normal Git and GitHub CLI access on Home.
 4. Install the Pi pipeline extension in Home's Pi agent directory and approve the repo's real `.pi/pipeline.yaml` in Pi. The factory can't grant approvals or publish a change to the pipeline or GitHub Actions workflow itself. Use the pipeline extension with worktree-local opt-out support. Factory-owned worktrees skip after-agent runs without changing the approved config or disabling manual checks.
 
+- To override the limit, stop the Home server and set a positive integer `workerLimit` on the repository entry in `<Pi agent directory>/pi-chat/software-factory/repositories.json`. Omit it for five. Restart Home to apply it; the change preserves saved runs and worktrees. The account settings UI does not edit this limit.
 - The gear lists configured repos and lets you edit an idle repo’s account. **Remove from Factory** takes effect immediately for an idle repo and leaves Tasks mappings, saved runs, and worktrees intact. Active work, questions, and pending approvals block removal. Re-add the repo with the same configuration to see its saved runs again.
+
+## Cancel or remove a run
+
+- Open the run’s menu in **Show full workflow** or the repository’s Factory panel and choose **Cancel run**. This stops further dispatch for that run, requests a stop of its agent or local checks, and leaves other runs enabled. Unclaimed tasks in the queue are not Factory runs yet.
+- An in-flight push is not interrupted. Factory checks whether its candidate reached the target branch before showing the cancellation outcome. It retries an unavailable remote without holding the worker once the push process settles. It does not revert commits or stop GitHub CI.
+- **Cancelled** runs keep their session and worktree. They are not picked up again automatically, even if the Kaneo card goes back to Todo. **Restart run** in history queues a fresh attempt with its own session and worktree if the task is still eligible. Cancellation itself does not move or reassign the Kaneo card.
+- **Remove from history** asks separately and is available only for ended runs. It hides the row and retains the dispatch record so it cannot requeue the task. This does not delete the Kaneo task, session, branch, or worktree.
 
 ## Publishing and recovery
 
 - If another run is using the worktree, Factory waits in **Local checks** for up to five minutes. **Retry local checks** resumes an eligible pre-push handoff using the saved candidate, re-merging if main moved. An edited worktree stops for inspection. Passing checks still requires fresh push approval.
-- Review commits in pi-make; dragging the Kaneo card does not approve a push. The final normal Git push checks the advertised remote base against the approval and must fast-forward.
+- Review commits in pi-make; dragging the Kaneo card does not approve a push. Factory serializes pushes to the configured default branch, not CI waits. A moved remote base requires re-integration, checks, and fresh approval. The final Git push still checks the advertised base and must fast-forward.
 - CI red means the commit is already on the remote branch. Every repair also requires fresh approval. Done requires green push CI on the exact commit.
 - The server can continue with pi-make closed. A restart reuses the saved candidate, approval, and session; an interrupted agent turn stops for review. Disable Factory before restarting or changing its Kaneo dependency.
 - New Factory checkouts live under `~/.worktrees/<repo>/software-factory/`. The folder and `software-factory/` branch use the ticket and title saved at claim time, plus a short task-specific suffix. Already-recorded checkouts stay where they are.

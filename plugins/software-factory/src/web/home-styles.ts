@@ -54,6 +54,8 @@ export const homeStyles = `
 .sf-home-branch path { fill: none; stroke: currentColor; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .sf-home-branch span { position: absolute; top: 16px; transform: translate(-50%, -50%); background: var(--mantine-color-body); padding: 0 5px; white-space: nowrap; font-size: 10px; }
 .sf-home-list-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 7px 12px; }
+.sf-home-history-row { flex-wrap: wrap; }
+.sf-home-history-row .sf-home-task { flex: 1 1 12rem; }
 .sf-home-list-row + .sf-home-list-row { border-top: 1px solid var(--mantine-color-default-border); }
 .sf-home-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; }
 `;

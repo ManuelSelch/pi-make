@@ -1,0 +1,27 @@
+{
+  "label": "Factory: Cancel and remove runs",
+  "revision": "r1",
+  "status": "approved",
+  "approvedVariants": ["home", "repository"],
+  "variants": [
+    {
+      "value": "home",
+      "label": "Home Factory tab"
+    },
+    {
+      "value": "repository",
+      "label": "Repository Factory panel"
+    }
+  ],
+  "states": [
+    {
+      "value": "default",
+      "label": "Active and waiting"
+    },
+    {
+      "value": "push",
+      "label": "Push in flight"
+    }
+  ],
+  "toggles": []
+}

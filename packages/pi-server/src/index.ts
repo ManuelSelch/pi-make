@@ -53,8 +53,8 @@ export interface ServerPluginServices {
   createSession(projectPath: string): Promise<string>;
   /** Reopens trusted server-local session history and returns its live public id. */
   openSavedSession(sessionPath: string): Promise<string>;
-  /** Waits for an admitted host-originated turn to settle. */
-  runSessionTurn(sessionId: string, message: string): Promise<void>;
+  /** Waits for an admitted host-originated turn to settle. A signal requests abort without closing the session. */
+  runSessionTurn(sessionId: string, message: string, signal?: AbortSignal): Promise<void>;
   /** Continues a session's conversation in another checkout, returning its public id. */
   relocateSession(sessionId: string, projectPath: string): Promise<string>;
   /** Archives or restores a saved conversation by its server-local path. */
@@ -137,9 +137,9 @@ function createPluginServices(resources: ServerResources): ServerPluginServices 
       if (!resources.transport) throw new Error("Server application is not ready.");
       return resources.transport.openPluginSession(path);
     },
-    runSessionTurn: async (id, message) => {
+    runSessionTurn: async (id, message, signal) => {
       if (!resources.transport) throw new Error("Server application is not ready.");
-      await resources.transport.runPluginSessionTurn(id, message);
+      await resources.transport.runPluginSessionTurn(id, message, signal);
     },
     relocateSession: async (sessionId, projectPath) => {
       if (!resources.transport) throw new Error("Server application is not ready.");
