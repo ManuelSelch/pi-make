@@ -26,6 +26,7 @@ export function WorktreeLauncher({ host, task, initialProjectPath, fromSearch, o
   const [revision, retryLoad] = useState(0);
   const [checkout, setCheckout] = useState<{ projectPath: string; branch: string }>();
   const [busy, setBusy] = useState(false);
+  const [completed, setCompleted] = useState(false);
   const pending = useRef(false);
   const mounted = useRef(false);
   const trigger = useRef(document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -38,6 +39,13 @@ export function WorktreeLauncher({ host, task, initialProjectPath, fromSearch, o
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
+
+  useEffect(() => {
+    if (!completed) return;
+    // The host refuses to focus the composer while the modal owns focus.
+    host.focusComposer();
+    onDone();
+  }, [completed, host, onDone]);
 
   function close() {
     onClose();
@@ -106,12 +114,13 @@ export function WorktreeLauncher({ host, task, initialProjectPath, fromSearch, o
       if (!mounted.current) return;
       const id = await host.createSession(target.projectPath);
       onSession?.(id);
-      onDone();
-      requestAnimationFrame(() => host.focusComposer());
+      setCompleted(true);
     } catch (error) {
       if (mounted.current) setProblem(error instanceof Error ? error.message : "Could not open the worktree session.");
     } finally { pending.current = false; if (mounted.current) setBusy(false); }
   }
+
+  if (completed) return null;
 
   const title = picker === "repositories" ? "Choose repository" : picker === "branches" ? "Choose base branch" : "New worktree";
   const available = !!repoPath && !refs && !loadError || !task && !repos && !loadError;

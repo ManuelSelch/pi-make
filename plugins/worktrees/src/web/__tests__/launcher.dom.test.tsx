@@ -16,7 +16,8 @@ test("searches beyond recent repositories, preserves the branch and only retries
     repositoryPath: projectPath, repositoryName: projectPath, defaultBase: projectPath === "/project-24" ? "refs/heads/trunk" : "refs/heads/main", local: ["refs/heads/main", "refs/heads/trunk"], remote: [],
   } }));
   const client = { getState: () => ({ catalogue: { projects } }), plugin: () => ({ "launch-context": context, "add-checkout": add }) } as unknown as PiClient;
-  const host: PluginUIHost = { connected: true, activeSessionId: null, sessions: [], request: invoke => invoke(client), focusSession: vi.fn(), focusComposer: vi.fn(), openQuickSwitcher: vi.fn(),
+  const dialogAtFocus = vi.fn(() => screen.queryByRole("dialog"));
+  const host: PluginUIHost = { connected: true, activeSessionId: null, sessions: [], request: invoke => invoke(client), focusSession: vi.fn(), focusComposer: () => { dialogAtFocus(); }, openQuickSwitcher: vi.fn(),
     createSession: vi.fn<PluginUIHost["createSession"]>().mockRejectedValueOnce(new Error("Session setup failed.")).mockResolvedValue("target"),
     useOverlayFocus: () => ({ returnFocus: false, onExitTransitionEnd: vi.fn() }),
   };
@@ -37,6 +38,8 @@ test("searches beyond recent repositories, preserves the branch and only retries
   await screen.findByText("Session setup failed.");
   fireEvent.click(screen.getByRole("button", { name: "Retry opening" }));
   await waitFor(() => expect(done).toHaveBeenCalledOnce());
+  await waitFor(() => expect(dialogAtFocus).toHaveReturnedWith(null));
+  expect(dialogAtFocus).toHaveBeenCalledOnce();
   expect(add).toHaveBeenCalledExactlyOnceWith({ projectPath: "/project-24", branch: "feat/launcher", base: "refs/heads/trunk" });
   expect(host.createSession).toHaveBeenCalledTimes(2);
 });
