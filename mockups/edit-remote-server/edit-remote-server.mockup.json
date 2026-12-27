@@ -1,0 +1,23 @@
+{
+  "label": "Edit remote server",
+  "revision": "1",
+  "status": "approved",
+  "approvedVariant": "inline",
+  "variants": [
+    {
+      "value": "inline",
+      "label": "Inline actions"
+    }
+  ],
+  "states": [
+    {
+      "value": "saved",
+      "label": "Saved servers"
+    },
+    {
+      "value": "empty",
+      "label": "No saved servers"
+    }
+  ],
+  "toggles": []
+}

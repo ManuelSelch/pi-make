@@ -1,7 +1,9 @@
 import { z } from "zod";
 
 const storageKey = "pi-chat:savedServers";
-const profileSchema = z.object({ name: z.string().trim().min(1).max(64), origin: z.string() });
+const nameSchema = z.string().trim().min(1).max(64);
+const profileSchema = z.object({ name: nameSchema, origin: z.string() });
+const invalidName = "Enter a name of 1 to 64 characters.";
 const serversSchema = z.object({ profiles: z.array(profileSchema) });
 export type SavedServer = z.infer<typeof profileSchema>;
 
@@ -39,10 +41,16 @@ export function saveServers(profiles: SavedServer[], storage?: Pick<Storage, "se
 export function addServer(profiles: readonly SavedServer[], name: string, address: string, pageProtocol: string): SavedServer | string {
   const origin = serverOrigin(address.trim(), pageProtocol);
   const profile = profileSchema.safeParse({ name, origin });
-  if (!name.trim() || name.trim().length > 64) return "Enter a name of 1 to 64 characters.";
+  if (!nameSchema.safeParse(name).success) return invalidName;
   if (!origin || !profile.success) return pageProtocol === "https:"
     ? "Enter an HTTPS Pi Chat origin without a path, credentials, query, or fragment."
     : "Enter an HTTP or HTTPS Pi Chat origin without a path, credentials, query, or fragment.";
   if (profiles.some(server => server.origin === origin)) return "This server is already saved.";
   return profile.data;
+}
+
+export function renameServer(profiles: SavedServer[], origin: string, name: string): SavedServer[] | string {
+  const parsed = nameSchema.safeParse(name);
+  if (!parsed.success) return invalidName;
+  return profiles.map(profile => profile.origin === origin ? { ...profile, name: parsed.data } : profile);
 }
