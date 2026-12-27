@@ -131,8 +131,8 @@ test("shows keyboard selection and compact mockup scope controls", async ({ page
     await actions.click();
     await expect(input).toBeFocused();
     const allRows = page.getByRole("option");
-    await expect(allRows).toHaveCount(10);
-    for (const name of ["Switch server…", "New worktree"]) {
+    await expect(allRows).toHaveCount(11);
+    for (const name of ["Switch server…", "New worktree", "Clone repository…"]) {
       await expect(allRows.filter({ has: page.getByText(name, { exact: true }) })).toBeEnabled();
     }
     for (const name of ["Move session to worktree", "Push branch", "Merge worktree", "Remove worktree", "New in main"]) {
@@ -140,7 +140,7 @@ test("shows keyboard selection and compact mockup scope controls", async ({ page
     }
     await expect(allRows.filter({ has: page.getByText("New session", { exact: true }) })).toHaveCount(1);
     const rows = allRows.and(page.locator(":enabled"));
-    await expect(rows).toHaveCount(5);
+    await expect(rows).toHaveCount(6);
     await expect(rows.nth(0)).toHaveAttribute("aria-selected", "true");
     await input.press("ArrowDown");
     await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
@@ -160,6 +160,17 @@ test("shows keyboard selection and compact mockup scope controls", async ({ page
     await expect(rows.nth(1)).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await input.press("Escape");
     await expect(page.getByRole("listbox", { name: "Folders, worktrees, sessions, actions and skills" })).not.toBeVisible();
+    await page.locator("body").press("Meta+o");
+    await input.fill("/clone repository");
+    await input.press("Enter");
+    const clone = page.getByRole("dialog", { name: "Clone repository" });
+    await expect(clone.getByRole("textbox", { name: "Git URL" })).toBeFocused();
+    await expect(clone.getByRole("button", { name: "Clone and open" })).toBeDisabled();
+    await clone.getByRole("textbox", { name: "Git URL" }).fill("https://github.com/acme/field-notes.git");
+    await expect(clone.getByText(/[/\\]field-notes$/)).toBeVisible();
+    await expect(clone.getByRole("button", { name: "Clone and open" })).toBeEnabled();
+    await clone.getByRole("button", { name: "Cancel" }).click();
+    await expect(clone).not.toBeVisible();
   } finally {
     await app.dispose();
   }

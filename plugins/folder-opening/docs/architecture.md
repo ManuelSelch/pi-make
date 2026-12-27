@@ -24,6 +24,12 @@
 - `/host` also exports `createFolderOpeningHost(directories)` returning an injectable host entry, not a second plugin. Tests inject a browsing service directly; an embedding can override the canonical declaration's host loader with that entry when needed.
 - `createFolderClient(request)` is a browser RPC helper, not a plugin definition. Node imports and Server activation do not load React; packed headless verification runs without browser peers installed.
 
+## Cloning repositories
+
+- **Clone repository…** uses the separate [clone RPC](../src/repository-clone.ts) for the destination root, job start and status. Browser calls target the selected server; polling does not occupy a normal RPC for the duration of Git. The same request ID recovers a known job after a lost response. The host retains completed results for ten minutes and permits one active clone at a time.
+- Git runs on the server with a bounded timeout, HTTPS/SSH-only transport, no inline credentials, and no interactive prompts. The host derives the leaf directory and reserves it exclusively under its configured repo root. Known failures clean up the newly created partial checkout when possible; existing destinations are never used or overwritten.
+- The dialog opens a session through the same shell capability as **Open folder…** after it receives the successful checkout path. A failed session creation preserves the checkout and retries session creation only. Opening a session does not send an agent prompt. Plugin state does not register repos independently of sessions.
+
 ## Browsing over RPC
 
 - Plugin client → host request boundary → current `PiClient.plugin(folderOpeningContract).browse` → existing WebSocket `plugin.call`.

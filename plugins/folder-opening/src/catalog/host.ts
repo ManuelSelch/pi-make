@@ -1,5 +1,5 @@
-import { folderOpeningPlugin, folderOpeningContract } from "../host/index.js";
+import { folderOpeningPlugin, folderOpeningContract, repositoryCloneContract } from "../host/index.js";
 
 export function createPlugin() {
-  return { plugin: folderOpeningPlugin, rpcContracts: [folderOpeningContract] };
+  return { plugin: folderOpeningPlugin, rpcContracts: [folderOpeningContract, repositoryCloneContract] };
 }
