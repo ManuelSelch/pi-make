@@ -316,7 +316,11 @@ export function usePluginHomeTabs() {
   return usePlugins().available.flatMap(slot => slot.activation.contributions)
     .filter(item => item.placement === "home.tab");
 }
-export function PluginUIOutlet({ placement, fallback = null }: { placement: Exclude<PluginUIPlacement, "side-panel" | "home.tab">; fallback?: ReactNode }) {
+export function usePluginHomeSections() {
+  return usePlugins().available.flatMap(slot => slot.activation.contributions)
+    .filter(item => item.placement === "home.section");
+}
+export function PluginUIOutlet({ placement, fallback = null }: { placement: Exclude<PluginUIPlacement, "side-panel" | "home.tab" | "home.section">; fallback?: ReactNode }) {
   const contributions = usePlugins().available.flatMap(slot => slot.activation.contributions)
     .filter(item => item.placement !== "side-panel")
     .filter(item => item.placement === placement);

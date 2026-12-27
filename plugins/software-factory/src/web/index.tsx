@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { definePlugin, type PluginUI, type PluginUIHost, type PluginUIProviderProps } from "@manuelselch/pi-sdk/plugins";
 import { factoryContract, type Board, type HomeBoard } from "../contract.js";
 import { FactoryBoard } from "./Board.js";
-import { FactoryHomeBoard } from "./HomeBoard.js";
+import { FactoryHomeOverview, FactoryHomeSection } from "./HomeOverview.js";
 import { Approval } from "./Approval.js";
 import { FactorySettings } from "./Settings.js";
 import { boardStyles } from "./styles.js";
@@ -46,9 +46,9 @@ function ConnectedHome({ host }: { host: PluginUIHost }) {
     void poll();
     return () => { stale = true; clearTimeout(timer); };
   }, [connected, request, refreshKey]);
-  if (!connected || !snapshot) return <Text role="status" size="sm" c="dimmed">{connected ? "Loading factory…" : "Factory server disconnected."}</Text>;
+  if (!connected || !snapshot) return <FactoryHomeSection><Text role="status" size="sm" c="dimmed">{connected ? "Loading factory…" : "Factory server disconnected."}</Text></FactoryHomeSection>;
   return <>
-    <FactoryHomeBoard snapshot={snapshot} openSession={run => openRunSession(host, run)} openReview={(repo, run) => setReview({ id: run.id, repositoryId: repo.repositoryId, repository: repo.repository })} retryChecks={async (repo, run) => {
+    <FactoryHomeOverview snapshot={snapshot} openSession={run => openRunSession(host, run)} openReview={(repo, run) => setReview({ id: run.id, repositoryId: repo.repositoryId, repository: repo.repository })} retryChecks={async (repo, run) => {
       try { return await request(client => client.plugin(factoryContract)["retry-checks"]({ repositoryId: repo.repositoryId, id: run.id })); }
       finally { refresh(); }
     }}/>
@@ -98,7 +98,7 @@ const web = {
   Settings,
   contributions: [{ id: "software-factory.board", label: "Factory", placement: "side-panel", Icon: () => <IconRobot size={16}/>,
     available: context => context.view === "transcript", Component: FactoryPanel },
-    { id: "software-factory.home", label: "Factory", placement: "home.tab", Icon: () => <IconRobot size={16}/>, Component: FactoryHome }],
+    { id: "software-factory.home", placement: "home.section", Component: FactoryHome }],
 } satisfies PluginUI<ReactNode>;
 export const factoryPlugin = definePlugin({ id: "software-factory", provides: [factoryContract], web: () => web });
 export { factoryContract };

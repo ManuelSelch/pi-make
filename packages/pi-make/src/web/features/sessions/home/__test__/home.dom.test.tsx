@@ -29,6 +29,17 @@ it("opens a contributed Home tab without replacing Activity", () => {
   expect(screen.getByRole("tabpanel", { name: "Activity" }).textContent).toBe("Session activity");
 });
 
+it("shows Activity and a contributed Home section together without switching views", () => {
+  render(<MantineProvider><Home sections={[{ id: "factory.home", placement: "home.section", Component: () => <section aria-label="Factory">Factory runs</section> }]}>
+    <section aria-label="Ready">Ready conversations</section>
+  </Home></MantineProvider>);
+
+  expect(screen.getByRole("heading", { name: "Activity" })).toBeDefined();
+  expect(screen.getByRole("region", { name: "Ready" })).toBeDefined();
+  expect(screen.getByRole("region", { name: "Factory" })).toBeDefined();
+  expect(screen.queryByRole("tablist")).toBeNull();
+});
+
 it("retains plugin Home commands without a generic session action", () => {
   const run = vi.fn();
   render(<MantineProvider><Home commands={[{

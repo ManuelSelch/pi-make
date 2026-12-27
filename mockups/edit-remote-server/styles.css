@@ -1,0 +1,14 @@
+body {
+  background: #1a1b1e;
+}
+
+.preview-stage {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+}
+
+.server-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}

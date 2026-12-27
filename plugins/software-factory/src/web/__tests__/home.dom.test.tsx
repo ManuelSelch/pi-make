@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Board, HomeBoard } from "../../contract.js";
 import { FactoryHomeBoard } from "../HomeBoard.js";
+import { FactoryHomeOverview } from "../HomeOverview.js";
 
 const run = { id: "same-id", ticket: "TASK-1", title: "Update filters", phase: "Approval", since: 0, issue: "approval" } as const;
 function repo(name: string, active: Board["active"], status: Board["status"] = "ready"): HomeBoard["repositories"][number] {
@@ -14,6 +15,44 @@ beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+test("surfaces human handoffs and automated stages before opening the full workflow", () => {
+  const question = { ...run, id: "question", ticket: "TASK-2", title: "Discuss mockup", issue: "question", phase: "Implementing", sessionPath: "/saved/session" } as const;
+  const beta = repo("beta", [question, { ...run, id: "ci", phase: "CI on main", issue: undefined }]);
+  const alpha = repo("alpha", [run]);
+  const openReview = vi.fn(), openSession = vi.fn();
+  render(<MantineProvider env="test"><FactoryHomeOverview snapshot={{ status: "ready", repositories: [alpha, beta] }} openReview={openReview} openSession={openSession} retryChecks={vi.fn()}/></MantineProvider>);
+
+  const factory = screen.getByRole("region", { name: "Factory" });
+  expect(within(factory).getByRole("listitem", { name: "Push / CI: 1 active, 0 need attention" })).toBeDefined();
+  fireEvent.click(within(factory).getByRole("button", { name: /Review code: Update filters/ }));
+  expect(openReview).toHaveBeenCalledWith(alpha, run);
+  fireEvent.click(within(factory).getByRole("button", { name: /Open agent discussion: Discuss mockup/ }));
+  expect(openSession).toHaveBeenCalledWith(question);
+  expect(screen.queryByRole("combobox", { name: "Repository" })).toBeNull();
+  fireEvent.click(within(factory).getByRole("button", { name: "Show full workflow", expanded: false }));
+  expect(screen.getByRole("region", { name: "Active run graph" })).toBeDefined();
+  expect(screen.getByRole("combobox", { name: "Repository" })).toBeDefined();
+});
+
+test("keeps more handoffs in the full workflow and excludes unavailable repositories from the counts", async () => {
+  const retryRun = { ...run, id: "retry", ticket: "RETRY", issue: "review", phase: "Local checks", canRetryChecks: true } as const;
+  const extra = [1, 2, 3].map(id => ({ ...run, id: `review-${id}`, ticket: `REVIEW-${id}` }));
+  const alpha = repo("alpha", [retryRun, ...extra]);
+  const offline = repo("offline", [run], "unavailable");
+  const retryChecks = vi.fn(async () => false);
+  render(<MantineProvider env="test"><FactoryHomeOverview snapshot={{ status: "ready", repositories: [alpha, offline] }} openReview={vi.fn()} openSession={vi.fn()} retryChecks={retryChecks}/></MantineProvider>);
+
+  const factory = screen.getByRole("region", { name: "Factory" });
+  expect(within(factory).getByRole("listitem", { name: "Review: 3 active, 3 need attention" })).toBeDefined();
+  expect(within(factory).getByText("example/offline is unavailable.")).toBeDefined();
+  expect(within(factory).queryByRole("button", { name: /REVIEW-3/ })).toBeNull();
+  fireEvent.click(within(factory).getByRole("button", { name: /Retry local checks:/ }));
+  expect(await within(factory).findByText("Could not queue local checks.")).toBeDefined();
+  expect(retryChecks).toHaveBeenCalledWith(alpha, retryRun);
+  fireEvent.click(within(factory).getByRole("button", { name: "Show full workflow (1 more need you)" }));
+  expect(screen.getByRole("button", { name: "Review changes: REVIEW-3" })).toBeDefined();
+});
 
 test("shows branches only on affected runs and scopes review from Home", () => {
   const openReview = vi.fn();

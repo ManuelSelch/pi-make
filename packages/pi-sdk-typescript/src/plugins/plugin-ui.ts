@@ -3,7 +3,7 @@ import type { PiClient } from "../client.js";
 import type { CancellationSignal } from "../platform.js";
 
 export type CommandPlacement = "menus" | "projects" | "home";
-export type PluginUIPlacement = "settings.feature-toggles" | "settings.agent-access" | "side-panel" | "home.tab" | "session.header-context" | "session.header-actions";
+export type PluginUIPlacement = "settings.feature-toggles" | "settings.agent-access" | "side-panel" | "home.tab" | "home.section" | "session.header-context" | "session.header-actions";
 
 export interface PluginUIContext {
   readonly view: "home" | "transcript";
@@ -80,6 +80,10 @@ export type PluginUIContribution<View> = {
   readonly placement: "home.tab";
   readonly label: string;
   Icon(): View;
+  Component(): View;
+} | {
+  /** In-flow content alongside Home activity, without an active session. */
+  readonly placement: "home.section";
   Component(): View;
 } | {
   /** Replaces the contextual header fragment; only shown for an active session. */
