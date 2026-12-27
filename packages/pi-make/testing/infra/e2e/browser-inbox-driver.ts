@@ -84,37 +84,42 @@ export class BrowserInboxDriver {
   }
   async shouldLayOutHomeInbox(readyTitle: string): Promise<void> {
     const activity = this.page.getByRole("region", { name: "Session activity", exact: true });
-    const ready = activity.getByRole("region", { name: "Ready", exact: true });
-    const later = activity.getByRole("region", { name: "Later", exact: true });
-    const icons = (section: Locator) => section.getByRole("heading").locator("svg");
-    const count = (section: Locator) => section.getByRole("heading").getByText("1", { exact: true });
-    const dot = ready.getByRole("button", { name: `Open ${readyTitle}`, exact: true }).getByRole("img", { name: "Ready" });
-    const centerX = (marker: Locator) => marker.evaluate(element => {
-      const { x, width } = element.getBoundingClientRect();
-      return x + width / 2;
-    });
+    await expect(async () => {
+      // A viewport change can reflow Home between Playwright calls. Read every position in one layout snapshot.
+      const layout = await activity.evaluate((root, title) => {
+        const ready = root.querySelector('section[aria-label="Ready"]');
+        const later = root.querySelector('section[aria-label="Later"]');
+        const readyIcon = ready?.querySelector("h2 svg");
+        const laterIcons = later?.querySelectorAll("h2 svg");
+        const readyCount = ready?.querySelector("h2 small");
+        const laterCount = later?.querySelector("h2 small");
+        const row = ready?.querySelector(`button[aria-label="${CSS.escape(`Open ${title}`)}"]`);
+        const dot = row?.querySelector('[role="img"][aria-label="Ready"]');
+        const timestamp = ready && Array.from(ready.querySelectorAll("small")).find(node => node.textContent === "just now");
+        if (!ready || !readyIcon || !laterIcons?.[0] || !readyCount || !laterCount || !dot || !timestamp) return null;
 
-    await expect.poll(async () => {
-      const readyX = await centerX(icons(ready));
-      return Math.max(Math.abs(await centerX(icons(later).first()) - readyX), Math.abs(await centerX(dot) - readyX));
-    }, { message: "Ready and Later icons align with the status dot" }).toBeLessThan(0.5);
-
-    const readyX = await centerX(icons(ready));
-    const { left, right } = await ready.evaluate(section => {
-      const { left, right } = section.getBoundingClientRect();
-      return { left, right };
-    });
-    const readyCountX = await centerX(count(ready));
-    const timestampRight = await ready.getByText("just now", { exact: true }).evaluate(timestamp => {
-      const text = document.createRange();
-      text.selectNodeContents(timestamp);
-      return text.getBoundingClientRect().right;
-    });
-
-    await expect(icons(later), "Later shows only its status icon").toHaveCount(1);
-    expect(await centerX(count(later)), "Later and Ready count badges").toBeCloseTo(readyCountX);
-    expect(Math.abs((right - readyCountX) - (readyX - left)), "badge and icon use matching insets").toBeLessThan(1);
-    expect(timestampRight, "full timestamp stays inside the section").toBeLessThan(right);
+        const centerX = (element: Element) => {
+          const { left, width } = element.getBoundingClientRect();
+          return left + width / 2;
+        };
+        const { left, right } = ready.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(timestamp);
+        return {
+          left, right, readyX: centerX(readyIcon), laterX: centerX(laterIcons[0]), dotX: centerX(dot),
+          readyCountX: centerX(readyCount), laterCountX: centerX(laterCount), laterIconCount: laterIcons.length,
+          counts: [readyCount.textContent, laterCount.textContent], timestampRight: text.getBoundingClientRect().right,
+        };
+      }, readyTitle);
+      if (!layout) throw new Error("Missing Ready or Later inbox layout elements");
+      const { left, right, readyX, laterX, dotX, readyCountX, laterCountX, laterIconCount, counts, timestampRight } = layout;
+      expect(Math.max(Math.abs(laterX - readyX), Math.abs(dotX - readyX)), "Ready and Later icons align with the status dot").toBeLessThan(0.5);
+      expect(laterIconCount, "Later shows only its status icon").toBe(1);
+      expect(counts).toEqual(["1", "1"]);
+      expect(laterCountX, "Later and Ready count badges").toBeCloseTo(readyCountX);
+      expect(Math.abs((right - readyCountX) - (readyX - left)), "badge and icon use matching insets").toBeLessThan(1);
+      expect(timestampRight, "full timestamp stays inside the section").toBeLessThan(right);
+    }).toPass({ timeout: 5000 });
   }
   async shouldHaveStatus(title: string, status: "Working" | "Ready" | "Needs you"): Promise<void> {
     const row = this.panel().getByRole("button", { name: `Open ${title}`, exact: true });
