@@ -1,0 +1,13 @@
+{
+  "label": "Hide folders",
+  "revision": "3",
+  "status": "approved",
+  "approvedVariant": "row-menu",
+  "pinned": true,
+  "variants": [{ "value": "row-menu", "label": "Folder row menu" }],
+  "states": [
+    { "value": "duplicates", "label": "Duplicate folder names" },
+    { "value": "catalogue", "label": "Full catalogue" }
+  ],
+  "toggles": []
+}

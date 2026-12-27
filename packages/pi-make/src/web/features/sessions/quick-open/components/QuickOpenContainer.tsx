@@ -9,7 +9,7 @@ import { hasVisibleDialog } from "../../../../hooks/composer-focus.js";
 import { QuickOpen } from "./QuickOpen.js";
 
 export function QuickOpenContainer({ render }: { render?: (content: ReactNode) => ReactNode }) {
-  const { app, state, openSession, openProject, newSession, inbox, focusTab, prompt, completeCommandArguments } = useAppController(selectQuickOpen);
+  const { app, state, openSession, openProject, newSession, inbox, focusTab, prompt, request, completeCommandArguments } = useAppController(selectQuickOpen);
   const { actions } = useSessionActions();
   const overlays = useOverlays();
   const opened = overlays.state.quickOpen;
@@ -46,6 +46,7 @@ export function QuickOpenContainer({ render }: { render?: (content: ReactNode) =
         onOpenSession={openSession}
         onFocusSession={focusTab}
         onOpenProject={openProject}
+        onHideFolder={app.connection === "open" ? path => request(client => client.removeProject(path)) : undefined}
         onNewSession={(path) => { void newSession(path); }}
         actions={actions}
         piCommands={!atHome(app) && app.connection === "open" && (state.status === "idle" || state.status === "running") && !state.prompts?.length ? state.actions?.commands : undefined}
