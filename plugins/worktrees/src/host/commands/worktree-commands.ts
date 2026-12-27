@@ -1,8 +1,6 @@
 import type { CancellationSignal } from "@manuelselch/pi-sdk";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { enterWorktree, exitWorktree } from "./worktree-session.js";
 import type { WorktreeController } from "./worktree-controller.js";
-import { validBaseRef, validBranchName } from "./parse.js";
 import { pruneWorktrees } from "./git.js";
 import { completeWorktreeArguments } from "./completion.js";
 import { openCleanupSelector } from "./worktree-cleanup-ui.js";
@@ -11,35 +9,21 @@ import { withUiLock } from "./ui-lock.js";
 import { startCleanupProgress } from "./worktree-cleanup-progress.js";
 import type { CleanupOutcome } from "./cleanup.js";
 
-function getArgumentCompletions(
-  prefix: string,
-  controller: WorktreeController,
-  cwd: string,
-) {
-  return completeWorktreeArguments(prefix, controller.list(cwd));
-}
-
 export function registerWorktreeCommands(
   pi: Pick<ExtensionAPI, "on" | "registerCommand">,
   controller: WorktreeController,
   activation: CancellationSignal,
 ): void {
-  let completionCwd = "";
   const activeProgress = new Set<ReturnType<typeof startCleanupProgress>>();
   pi.on("session_shutdown", () => {
     for (const progress of activeProgress) progress.dispose();
     activeProgress.clear();
   });
-  pi.on("session_start", (_event, ctx) => {
-    completionCwd = ctx.cwd;
-  });
-
   pi.registerCommand("worktree", {
-    description: "Manage git worktrees; type /worktree for subcommand completion",
-    getArgumentCompletions: (prefix) => getArgumentCompletions(prefix, controller, completionCwd),
+    description: "List, update, clean up, or prune Git worktrees",
+    getArgumentCompletions: completeWorktreeArguments,
     handler: async (args, ctx) => {
       if (!ctx.hasUI || activation.aborted) return;
-      completionCwd = ctx.cwd;
 
       const text = (args ?? "").trim();
       const route = (text.split(/\s+/)[0] ?? "").toLowerCase();
@@ -55,59 +39,10 @@ export function registerWorktreeCommands(
           case "list":
             ctx.ui.notify(controller.compactListText(ctx), "info");
             return;
-          case "create": {
-            const words = rest.split(/\s+/).filter(Boolean);
-            const positional = words;
-            const [arg, base] = positional;
-
-            if (!arg) return ctx.ui.notify("Usage: /worktree create <branch> [base]", "warning");
-            if (positional.length > 2 || words.some((word) => word.startsWith("-")))
-              return ctx.ui.notify("Usage: /worktree create <branch> [base]", "warning");
-            if (!validBranchName(arg)) return ctx.ui.notify(`Invalid branch name "${arg}".`, "warning");
-            if (base !== undefined && !validBaseRef(base))
-              return ctx.ui.notify(`Invalid base ref "${base}".`, "warning");
-
-            const result = await controller.create(ctx, arg, base, signal);
-            if (signal.aborted) return;
-            if (!result.ok) return ctx.ui.notify(result.message, "error");
-
-            await enterWorktree(controller, ctx, arg, true);
-            return;
-          }
-          case "enter":
-            if (!rest) return ctx.ui.notify("Usage: /worktree enter <branch|path>", "warning");
-
-            await enterWorktree(controller, ctx, rest);
-            return;
-          case "exit":
-            await exitWorktree(controller, ctx);
-            return;
           case "update":
             if (rest) return ctx.ui.notify("Usage: /worktree update", "warning");
             ctx.ui.notify(await controller.update(ctx, signal), "info");
             return;
-          case "merge": {
-            const branch = rest || controller.currentBranch(ctx);
-            if (!branch) {
-              return ctx.ui.notify(
-                "This session is not inside a named worktree. Usage: /worktree merge <branch>",
-                "warning",
-              );
-            }
-
-            const result = await controller.merge(ctx, branch, {
-              signal,
-              confirm: (title, message) => withUiLock(() => ctx.ui.confirm(title, message)),
-            });
-            ctx.ui.notify(result.text, "info");
-            return;
-          }
-          case "remove": {
-            if (!rest) return ctx.ui.notify("Usage: /worktree remove <branch|path>", "warning");
-
-            ctx.ui.notify(await controller.remove(ctx, rest, signal), "info");
-            return;
-          }
           case "cleanup": {
             if (rest) return ctx.ui.notify("Usage: /worktree cleanup", "warning");
 

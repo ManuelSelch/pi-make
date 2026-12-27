@@ -134,6 +134,10 @@ export class QuickOpenFolderPathDriver {
     await expect(this.action(name)).toHaveAttribute("aria-selected", "true");
   }
 
+  async shouldOfferCommandArgument(label: RegExp): Promise<void> {
+    await expect(this.page.getByRole("option", { name: label })).toBeVisible();
+  }
+
   async shouldHaveSingleWorkspaceDialog(): Promise<void> {
     await expect(this.page.getByRole("dialog")).toHaveCount(1);
     await expect(this.page.getByRole("dialog")).toBeVisible();

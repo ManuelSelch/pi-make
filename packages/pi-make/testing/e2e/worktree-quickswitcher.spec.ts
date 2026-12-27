@@ -21,7 +21,11 @@ for (const width of [1024, 390]) {
     await app.quickOpen.cycleCategory();
     await app.quickOpen.shouldHaveSearch("");
     await app.quickOpen.openCommands();
-    await app.quickOpen.typeCommand("worktree");
+    await app.quickOpen.search("/worktree");
+    await app.quickOpen.shouldHaveSelectedAction("worktree");
+    await app.quickOpen.search("/worktree cl");
+    await app.quickOpen.shouldOfferCommandArgument(/^cleanup\b/);
+    await app.quickOpen.search("/worktree-new");
     await app.quickOpen.shouldHaveSelectedAction("New worktree");
     await app.quickOpen.activateSelected();
 
@@ -30,7 +34,7 @@ for (const width of [1024, 390]) {
 
     await app.sessions.backFromWorktreeCreation();
 
-    await app.quickOpen.shouldHaveSearch("/worktree");
+    await app.quickOpen.shouldHaveSearch("/worktree-new");
     await app.quickOpen.shouldHaveSelectedAction("New worktree");
 
     await app.quickOpen.activateSelected();
