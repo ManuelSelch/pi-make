@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Button, Group, Loader, ScrollArea, Stack, Text, TextInput, UnstyledButton } from "@mantine/core";
+import { nextArrowIndex } from "@manuelselch/pi-sdk/plugins";
 import { IconBolt, IconBook, IconClockPause, IconFolder, IconFolderPlus, IconGitBranch } from "@tabler/icons-react";
 import { InboxStatus } from "../../inbox/components/InboxStatus.js";
 import classes from "./QuickOpen.module.css";
@@ -300,21 +301,20 @@ export function QuickOpen({ opened, initialQuery = "", request = 0, onClose, onO
     if (editing) {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); backToSearch(); }
       else if (event.key === "Enter") { event.preventDefault(); submitCommand(); }
-      else if (completions.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+      else {
+        const next = nextArrowIndex(event.key, completionIndex, completions.length);
+        if (next === undefined) return;
         event.preventDefault();
         completedQuery.current = undefined;
-        setActive((completionIndex + (event.key === "ArrowDown" ? 1 : -1) + completions.length) % completions.length);
+        setActive(next);
       }
       return;
     }
     if (results.length === 0) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      const step = event.key === "ArrowDown" ? 1 : -1;
-      for (let offset = 1; offset <= results.length; offset++) {
-        const next = (selectedIndex + step * offset + results.length * 2) % results.length;
-        if (!results[next]!.disabled) { setActive(next); break; }
-      }
+      const next = nextArrowIndex(event.key, selectedIndex, results.length, index => !results[index]!.disabled);
+      if (next !== undefined) setActive(next);
       return;
     }
     if (event.key === "Enter") {

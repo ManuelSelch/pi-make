@@ -15,11 +15,23 @@ export class BrowserSavedServersDriver {
 
   private quickOpenSearch() { return this.page.getByRole("textbox", { name: "Search folders, worktrees, sessions, actions and skills" }); }
 
-  async connectToSavedServer(name: string): Promise<void> {
+  private picker() { return this.page.getByRole("dialog", { name: "Switch server", exact: true }); }
+
+  async openPicker(): Promise<void> {
     await this.page.keyboard.press("ControlOrMeta+k");
     await this.quickOpenSearch().fill("/switch server");
     await this.page.getByRole("option", { name: /Action: Switch server/ }).click();
-    await this.page.getByRole("dialog", { name: "Switch server" }).getByRole("button", { name: "Add server…" }).click();
+  }
+
+  async moveFocus(key: "ArrowUp" | "ArrowDown"): Promise<void> { await this.page.keyboard.press(key); }
+  async activateFocusedChoice(): Promise<void> { await this.page.keyboard.press("Enter"); }
+  async shouldFocusConnectedServer(): Promise<void> { await expect(this.picker().locator('button[aria-current="true"]')).toBeFocused(); }
+  async shouldFocusAddServer(): Promise<void> { await expect(this.picker().getByRole("button", { name: "Add server…" })).toBeFocused(); }
+  async shouldShowAddServerForm(): Promise<void> { await expect(this.page.getByRole("dialog", { name: "Add server", exact: true })).toBeVisible(); }
+
+  async connectToSavedServer(name: string): Promise<void> {
+    await this.openPicker();
+    await this.picker().getByRole("button", { name: "Add server…" }).click();
     const add = this.page.getByRole("dialog", { name: "Add server" });
     await add.getByRole("textbox", { name: "Name" }).fill(name);
     await add.getByRole("textbox", { name: "Pi Chat URL" }).fill(peer);
