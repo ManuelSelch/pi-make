@@ -3,10 +3,11 @@ import { IconArrowUpRight, IconFileCheck, IconGitBranch, IconRefresh } from "@ta
 import { useState } from "react";
 import type { Board, HomeBoard as Snapshot } from "../contract.js";
 import { homeStyles } from "./home-styles.js";
+import { CancellationStatus, HistoryLinks, HistoryStatus, RunMenu, type RunAction, type SessionLink } from "./RunActions.js";
 
 export type HomeRepo = Snapshot["repositories"][number];
 export type HomeRun = Board["active"][number];
-const statuses = ["All statuses", "Needs attention", "In progress", "Queued", "Recently done"];
+const statuses = ["All statuses", "Needs attention", "In progress", "Queued", "Run history"];
 const columns = ["Implementing", "Merge / checks", "Approval", "Push / CI", "Done"];
 export const homeStage = { Queued: 0, Implementing: 0, Merge: 1, "Local checks": 1, Approval: 2, Push: 3, "CI on main": 3, Done: 4 };
 const returnLabels = { Merge: "Merge conflict", "Local checks": "Fixing local checks", Approval: "Changes requested", "CI on main": "Fixing CI failure" };
@@ -16,7 +17,8 @@ const repoFilterDefault = "all";
 export type HomeBoardProps = {
   snapshot: Snapshot;
   openReview(repo: HomeRepo, run: HomeRun): void;
-  openSession(run: HomeRun): void;
+  openSession(run: SessionLink): void;
+  runAction?(repo: HomeRepo, action: RunAction, id: string): Promise<boolean>;
   retryChecks(repo: HomeRepo, run: HomeRun): Promise<boolean>;
 };
 
@@ -45,7 +47,7 @@ export function useRetryChecks(retryChecks: () => Promise<boolean>) {
   return { retry, retrying, retryFailed };
 }
 
-function RunLane({ repo, run, openReview, openSession, retryChecks }: Omit<HomeBoardProps, "snapshot"> & { repo: HomeRepo; run: HomeRun }) {
+function RunLane({ repo, run, openReview, openSession, retryChecks, runAction }: Omit<HomeBoardProps, "snapshot"> & { repo: HomeRepo; run: HomeRun }) {
   const { retry, retrying, retryFailed } = useRetryChecks(() => retryChecks(repo, run));
   const current = run.returnedFrom ? 0 : homeStage[run.phase];
   const previous = run.returnedFrom ? homeStage[run.returnedFrom] : undefined;
@@ -55,11 +57,13 @@ function RunLane({ repo, run, openReview, openSession, retryChecks }: Omit<HomeB
       <RunLabel repository={repo.repository} run={run}/>
       {run.replyQueued && <Text size="xs" c="dimmed" role="status">Reply queued</Text>}
       {(run.issue === "question" || run.issue === "review") && <Text size="xs" c="dimmed">{run.issue === "question" ? "Question" : run.canRetryChecks ? "Checks blocked" : "Needs review"}</Text>}
+      <CancellationStatus run={run}/>
       {retryFailed && <Text size="xs" c="orange" role="status">Could not queue local checks.</Text>}
       <Group gap={2} className="sf-home-actions" wrap="nowrap">
         {ready && run.issue === "approval" && <ActionIcon variant="subtle" aria-label={`Review changes: ${run.ticket}`} onClick={() => openReview(repo, run)}><IconFileCheck size={17}/></ActionIcon>}
         {ready && run.canRetryChecks && <ActionIcon variant="subtle" color="orange" loading={retrying} aria-label={`Retry local checks: ${run.ticket}`} onClick={() => { void retry(); }}><IconRefresh size={17}/></ActionIcon>}
         {(run.sessionId || run.sessionPath) && <ActionIcon variant="subtle" color="gray" aria-label={`${run.issue === "question" ? "Open session to answer" : "Open session"}: ${run.ticket}`} onClick={() => openSession(run)}><IconArrowUpRight size={17}/></ActionIcon>}
+        {runAction && <RunMenu run={run} repository={repo.repository} submit={action => runAction(repo, action, run.id)}/>}
       </Group>
     </div>
     <div className="sf-home-progress" data-return={previous !== undefined}>
@@ -78,6 +82,7 @@ function RunLane({ repo, run, openReview, openSession, retryChecks }: Omit<HomeB
 }
 
 export function FactoryHomeBoard({ snapshot, ...actions }: HomeBoardProps) {
+  const { runAction, openSession } = actions;
   const [selectedRepo, selectRepo] = useState(repoFilterDefault);
   const [status, setStatus] = useState(statuses[0]!);
   const repoFilter = snapshot.repositories.some(repo => selectedRepo === repo.repositoryId) ? selectedRepo : repoFilterDefault;
@@ -105,14 +110,22 @@ export function FactoryHomeBoard({ snapshot, ...actions }: HomeBoardProps) {
           {visible.map(({ repo, run }) => <RunLane key={`${repo.repositoryId}/${run.id}`} repo={repo} run={run} {...actions}/>)}
         </div>
       </section>}
-      {[{ label: "Queued", rows: queued }, { label: "Recently done", rows: recent }].filter(group => group.rows.length).map(group => <section key={group.label} aria-label={group.label}>
-        <Text component="h2" size="sm" fw={600} mb="xs">{group.label}</Text>
-        <div className="sf-home-panel">{group.rows.map(({ repo, run }) => <div className="sf-home-list-row" key={`${repo.repositoryId}/${run.id}`}>
+      {!!queued.length && <section aria-label="Queued">
+        <Text component="h2" size="sm" fw={600} mb="xs">Queued</Text>
+        <div className="sf-home-panel">{queued.map(({ repo, run }) => <div className="sf-home-list-row" key={`${repo.repositoryId}/${run.id}`}>
           <RunLabel repository={repo.repository} run={run}/>
-          {"ciUrl" in run && typeof run.ciUrl === "string" && new URL(run.ciUrl).origin === "https://github.com" &&
-            <ActionIcon component="a" href={run.ciUrl} target="_blank" rel="noopener noreferrer" variant="subtle" color="gray" aria-label={`Open GitHub CI run: ${run.ticket}`}><IconArrowUpRight size={17}/></ActionIcon>}
         </div>)}</div>
-      </section>)}
+      </section>}
+      {!!recent.length && <section aria-label="Run history">
+        <Text component="h2" size="sm" fw={600} mb="xs">Run history</Text>
+        <div className="sf-home-panel">{recent.map(({ repo, run }) => <div className="sf-home-list-row sf-home-history-row" key={`${repo.repositoryId}/${run.id}`}>
+          <RunLabel repository={repo.repository} run={run}/>
+          <HistoryStatus run={run} branch={repo.board.branch}/>
+          <Group gap={2} wrap="nowrap"><HistoryLinks run={run} openSession={openSession}/>
+            {runAction && <RunMenu run={run} repository={repo.repository} allowRestart={repo.board.status === "ready"} submit={action => runAction(repo, action, run.id)}/>}
+          </Group>
+        </div>)}</div>
+      </section>}
     </Stack>
   </section>;
 }

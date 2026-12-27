@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Button, Group, Loader, ScrollArea, Stack, Text, TextInput, UnstyledButton } from "@mantine/core";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { ActionIcon, Button, Group, Loader, Menu, ScrollArea, Stack, Text, TextInput, UnstyledButton } from "@mantine/core";
 import { nextArrowIndex } from "@manuelselch/pi-sdk/plugins";
-import { IconBolt, IconBook, IconClockPause, IconFolder, IconFolderPlus, IconGitBranch } from "@tabler/icons-react";
+import { IconBolt, IconBook, IconClockPause, IconDots, IconEyeOff, IconFolder, IconFolderPlus, IconGitBranch } from "@tabler/icons-react";
 import { InboxStatus } from "../../inbox/components/InboxStatus.js";
 import classes from "./QuickOpen.module.css";
 import type { ProjectCatalogue, Tab } from "../../../../types/view-types.js";
@@ -31,6 +31,7 @@ interface QuickOpenProps {
   onOpenSession: (path: string) => void;
   onFocusSession: (sessionId: string) => void;
   onOpenProject: (path: string) => void;
+  onHideFolder?: (path: string) => Promise<void>;
   onNewSession: (path: string) => void;
   actions?: readonly SessionAction[];
   piCommands?: readonly SlashCommand[];
@@ -84,12 +85,35 @@ function SessionIndicator({ status }: { status: QuickOpenItem["status"] }) {
   return <span style={{ ...iconStyle, display: "inline-flex", justifyContent: "center", width: 16 }}><InboxStatus status={status ?? "idle"} /></span>;
 }
 
+function FolderMenu({ path, portalId, disabled, buttonRef, onHide }: {
+  path: string;
+  portalId: string;
+  disabled: boolean;
+  buttonRef?: React.Ref<HTMLButtonElement>;
+  onHide: () => void;
+}) {
+  return <Menu position="bottom-end" offset={4} shadow="md" portalProps={{ target: `[id="${portalId}"]` }}>
+    <Menu.Target>
+      <ActionIcon ref={buttonRef} variant="subtle" color="gray" disabled={disabled} aria-label={`Folder actions for ${path}`}>
+        <IconDots size={18} aria-hidden="true" />
+      </ActionIcon>
+    </Menu.Target>
+    <Menu.Dropdown>
+      <Menu.Item leftSection={<IconEyeOff size={16} aria-hidden="true" />} onClick={onHide}>Hide folder</Menu.Item>
+    </Menu.Dropdown>
+  </Menu>;
+}
+
 /** Scoped entity search and a small set of existing application actions. */
-export function QuickOpen({ opened, initialQuery = "", request = 0, onClose, onOpenSettings, resume = false, embedded = false, catalogue, tabs, onOpenSession, onFocusSession, onOpenProject, onNewSession, actions = [], laterPaths, piCommands = noCommands, sessionId = "", completeArguments = noCompletion, runPiCommand }: QuickOpenProps) {
+export function QuickOpen({ opened, initialQuery = "", request = 0, onClose, onOpenSettings, resume = false, embedded = false, catalogue, tabs, onOpenSession, onFocusSession, onOpenProject, onHideFolder, onNewSession, actions = [], laterPaths, piCommands = noCommands, sessionId = "", completeArguments = noCompletion, runPiCommand }: QuickOpenProps) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [selection, setSelection] = useState({ start: 0, end: 0 });
   const [failure, setFailure] = useState("");
+  const [hideNotice, setHideNotice] = useState<{ text: string; error?: boolean }>();
+  const [hidingFolder, setHidingFolder] = useState(false);
+  const menuPortalId = useId();
+  const activeFolderMenu = useRef<HTMLButtonElement>(null);
   const [pending, setPending] = useState(false);
   const [continuation, setContinuation] = useState<AbortController>();
   const submitting = useRef(false);
@@ -152,6 +176,7 @@ export function QuickOpen({ opened, initialQuery = "", request = 0, onClose, onO
       completedQuery.current = undefined;
       setSelection({ start: initialQuery.length, end: initialQuery.length });
       setFailure("");
+      setHideNotice(undefined);
       setActive(0);
       resetPointerModality();
     }
@@ -271,6 +296,22 @@ export function QuickOpen({ opened, initialQuery = "", request = 0, onClose, onO
     close();
   }
 
+  async function hideFolder(path: string, title: string) {
+    if (!onHideFolder || hidingFolder) return;
+    const generation = operation.current;
+    setHideNotice(undefined);
+    setHidingFolder(true);
+    inputRef.current?.focus();
+    try {
+      await onHideFolder(path);
+      if (operation.current === generation) setHideNotice({ text: `Hidden: ${title}` });
+    } catch (error) {
+      if (operation.current === generation) setHideNotice({ text: `Could not hide folder: ${error instanceof Error ? error.message : String(error)}`, error: true });
+    } finally {
+      setHidingFolder(false);
+    }
+  }
+
   function beginArguments(alias: string) {
     returnSearch.current = { query, active: selectedIndex };
     fill(`/${alias} `);
@@ -311,6 +352,11 @@ export function QuickOpen({ opened, initialQuery = "", request = 0, onClose, onO
       return;
     }
     if (results.length === 0) return;
+    if ((event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) && activeFolderMenu.current) {
+      event.preventDefault();
+      activeFolderMenu.current.click();
+      return;
+    }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const next = nextArrowIndex(event.key, selectedIndex, results.length, index => !results[index]!.disabled);
@@ -385,8 +431,10 @@ export function QuickOpen({ opened, initialQuery = "", request = 0, onClose, onO
             ) : null}
             {results.map((item, index) => {
               const actionContext = actionRowContext(item);
-              return <UnstyledButton
-                key={`${item.kind}:${item.path}`}
+              const key = `${item.kind}:${item.path}`;
+              const folderPath = item.kind === "project" ? item.path : item.kind === "projectAction" ? item.targetPath : undefined;
+              const option = <UnstyledButton
+                key={key}
                 ref={index === selectedIndex ? activeRef : undefined}
                 role="option"
                 className={classes.row}
@@ -418,13 +466,21 @@ export function QuickOpen({ opened, initialQuery = "", request = 0, onClose, onO
                   </Stack>}
                 </Group>
               </UnstyledButton>;
+              if (!folderPath || !onHideFolder) return option;
+              return <div key={key} role="presentation" className={classes.folderRow}>
+                {option}
+                <FolderMenu path={folderPath} portalId={menuPortalId} disabled={hidingFolder}
+                  buttonRef={index === selectedIndex ? activeFolderMenu : undefined}
+                  onHide={() => { void hideFolder(folderPath, item.title); }} />
+              </div>;
             })}
           </Stack>
         </ScrollArea.Autosize>}
+        {hideNotice && !editing && <Text size="sm" px={10} role={hideNotice.error ? "alert" : "status"} c={hideNotice.error ? "red" : "dimmed"}>{hideNotice.text}</Text>}
       </Stack>
   );
 
-  const search = <div style={{ padding: 8 }}>{content}</div>;
+  const search = <div id={menuPortalId} style={{ padding: 8 }}>{content}</div>;
   if (embedded) return search;
   return <WorkspaceModal opened={opened} onClose={onClose} title="Quick switcher">{search}</WorkspaceModal>;
 }

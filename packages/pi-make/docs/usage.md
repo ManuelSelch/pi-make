@@ -4,6 +4,7 @@
 
 - **Home** shows session activity. Use **Actions → New session** to start a chat, or **Open folder…** to start in another server folder. The [macOS app](desktop.md) uses the system picker for its managed local server.
 - Use the **Quick Switcher** to search projects, worktrees, and conversations. An empty transcript is ready for your first message in the composer.
+- In Quick Switcher, use a folder row’s **⋯ → Hide folder** to hide it and its saved sessions from the catalogue without deleting files or closing open sessions. Use **Shift+F10** on a selected folder to open its menu. **Open folder…** restores a hidden folder that is still available.
 - To find a skill for the active session, search in **All** or select **Skills** (you can also type `/skill:`). **Actions** excludes skills. Use Tab or Shift+Tab to cycle scopes.
 - Use **Sessions** to browse conversations. **Later** parks a saved chat; **Archive** hides it without deleting its transcript.
 - Open **Settings** from the gear or action menu to change preferences and manage plugins.

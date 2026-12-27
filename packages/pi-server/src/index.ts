@@ -55,8 +55,8 @@ export interface ServerPluginServices {
   createSession(projectPath: string): Promise<string>;
   /** Reopens trusted server-local session history and returns its live public id. */
   openSavedSession(sessionPath: string): Promise<string>;
-  /** Waits for an admitted host-originated turn to settle. */
-  runSessionTurn(sessionId: string, message: string, hidden?: boolean): Promise<void>;
+  /** Waits for an admitted host-originated turn to settle. A signal requests abort without closing the session. */
+  runSessionTurn(sessionId: string, message: string, signal?: AbortSignal, hidden?: boolean): Promise<void>;
   /** Intercept plain browser input before Pi admission; return false to leave native steering alone. */
   onSessionInput(handler: SessionInputHandler): () => void;
   recordSessionNotice(sessionId: string, text: string): Promise<void>;
@@ -143,9 +143,9 @@ function createPluginServices(resources: ServerResources): ServerPluginServices 
       if (!resources.transport) throw new Error("Server application is not ready.");
       return resources.transport.openPluginSession(path);
     },
-    runSessionTurn: async (id, message, hidden) => {
+    runSessionTurn: async (id, message, signal, hidden) => {
       if (!resources.transport) throw new Error("Server application is not ready.");
-      await resources.transport.runPluginSessionTurn(id, message, hidden);
+      await resources.transport.runPluginSessionTurn(id, message, signal, hidden);
     },
     onSessionInput: handler => {
       resources.inputHandlers.add(handler);

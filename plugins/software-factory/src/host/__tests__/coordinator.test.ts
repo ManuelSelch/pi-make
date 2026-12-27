@@ -3,6 +3,12 @@ import { z } from "zod";
 import { createCoordinator, type Ports } from "../coordinator.js";
 import type { Run } from "../state.js";
 
+function resultGate<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
 function fixture() {
   let status = "todo";
   let assigneeId = "factory";
@@ -22,7 +28,7 @@ function fixture() {
     prompt: async () => { await control.report("session", { kind: "ready" }); },
     replyNotice: vi.fn(async () => {}),
     integrate: async () => ({ kind: "ready", candidate: { sha: "candidate", base: "base" } }),
-    check: checked, inspect, push, ci, describe: () => ({ branch: "main", target: "origin/main", todo: "todo", progress: "doing", review: "review", done: "done", factory: "factory", reviewer: "human", retries: 1, ciTimeoutMs: 1000 }),
+    check: checked, inspect, push, ci, published: async () => false, describe: () => ({ branch: "main", target: "origin/main", todo: "todo", progress: "doing", review: "review", done: "done", factory: "factory", reviewer: "human", retries: 1, ciTimeoutMs: 1000 }),
   };
   let control = createCoordinator(ports);
   return {
@@ -85,6 +91,33 @@ test("dispatches five turns by default; overlapping polls never duplicate one an
   await active;
 });
 
+test("cancelling one of two active workers frees its slot without aborting the other", async () => {
+  const f = repository(3, 2);
+  const gates = new Map<string, { signal: AbortSignal; release: () => void }>();
+  f.ports.prompt = async (id, _message, signal) => {
+    const gate = deferred();
+    gates.set(id, { signal, release: gate.release });
+    signal.addEventListener("abort", gate.release, { once: true });
+    await gate.pending;
+  };
+  await f.tick();
+  const active = f.tick();
+  try {
+    await vi.waitFor(() => expect([...gates.keys()]).toEqual(["1", "2"]));
+    expect(f.control.board().queue.map(task => task.id)).toEqual(["3"]);
+    expect(await f.control.cancelRun("1")).toBe(true);
+    await vi.waitFor(() => expect(f.control.board().recent).toMatchObject([{ id: "1", outcome: "cancelled" }]));
+    expect(gates.get("1")?.signal.aborted).toBe(true);
+    expect(gates.get("2")?.signal.aborted).toBe(false);
+    await f.tick();
+    const next = f.tick();
+    try {
+      await vi.waitFor(() => expect([...gates.keys()]).toEqual(["1", "2", "3"]));
+      expect(gates.get("2")?.signal.aborted).toBe(false);
+    } finally { gates.get("3")?.release(); await next; }
+  } finally { for (const gate of gates.values()) gate.release(); await active; }
+});
+
 test("queues a reply behind an active turn at a configured limit without interrupting it", async () => {
   const f = repository(2, 1);
   const gate = deferred();
@@ -106,7 +139,7 @@ test("queues a reply behind an active turn at a configured limit without interru
   expect(prompt).toHaveBeenCalledTimes(2);
   gate.release();
   await active;
-  await vi.waitFor(() => expect(prompt).toHaveBeenLastCalledWith("1", expect.stringContaining("Use option B"), true));
+  await vi.waitFor(() => expect(prompt).toHaveBeenLastCalledWith("1", expect.stringContaining("Use option B"), expect.any(AbortSignal), true));
 });
 
 test("recovers an interrupted turn without replay and isolates an unrelated run failure", async () => {
@@ -163,12 +196,12 @@ test("serializes approvals on one target, rechecks a moved base, and does not wa
   await vi.waitFor(() => expect(f.runs[1]?.step).toBe("merge"));
   await f.tick(3);
   expect(f.runs.slice(0, 3).map(run => run.step)).toEqual(["ci", "approval", "approval"]);
-  expect(prompt).toHaveBeenCalledWith("4", expect.any(String));
+  expect(prompt).toHaveBeenCalledWith("4", expect.any(String), expect.any(AbortSignal));
   expect(await f.control.decide("2", stale)).toBe(false);
-  expect(f.checked).toHaveBeenCalledWith("/work/2", expect.objectContaining({ base: "candidate-1-initial" }), expect.anything());
+  expect(f.checked).toHaveBeenCalledWith("/work/2", expect.objectContaining({ base: "candidate-1-initial" }), expect.anything(), expect.any(AbortSignal));
   await approve("2");
   await f.tick(2);
-  expect(f.push).toHaveBeenLastCalledWith("/work/2", { sha: "candidate-2-candidate-1-initial", base: "candidate-1-initial" });
+  expect(f.push).toHaveBeenLastCalledWith("/work/2", { sha: "candidate-2-candidate-1-initial", base: "candidate-1-initial" }, expect.any(AbortSignal));
   ci.release();
   await checkingCi;
 });
@@ -226,7 +259,7 @@ test("retries PIC-33's saved pre-push handoff without another worker turn or pus
   expect(await f.control.retryChecks("id")).toBe(false);
   await f.tick(3);
 
-  expect(f.checked).toHaveBeenLastCalledWith("/work", { sha: "candidate", base: "base" }, expect.objectContaining({ id: "id" }));
+  expect(f.checked).toHaveBeenLastCalledWith("/work", { sha: "candidate", base: "base" }, expect.objectContaining({ id: "id" }), expect.any(AbortSignal));
   expect(prompt).toHaveBeenCalledTimes(1);
   expect(f.control.board().active[0]).toMatchObject({ phase: "Approval" });
   expect(f.push).not.toHaveBeenCalled();
@@ -262,7 +295,7 @@ test("repairs locally then waits across a restart for approval before any push",
   f.restart();
   await f.tick(5);
   expect(f.push).toHaveBeenCalledTimes(1);
-  expect(f.ci).toHaveBeenCalledWith("candidate");
+  expect(f.ci).toHaveBeenCalledWith("candidate", expect.any(AbortSignal));
   expect(f.status()).toBe("done");
 });
 
@@ -310,14 +343,14 @@ test("feedback reopens the existing session and requires another approval", asyn
   const review = await f.control.review("id");
   const runDuringFeedback = vi.fn();
   const original = f.ports.prompt;
-  const prompt = vi.fn(async (id: string, message: string) => {
+  const prompt = vi.fn(async (id: string, message: string, signal: AbortSignal) => {
     runDuringFeedback(f.control.board().active[0]);
-    await original(id, message);
+    await original(id, message, signal);
   });
   f.ports.prompt = prompt;
   expect(await f.control.decide("id", review!.revision, "Check project boundaries.")).toBe(true);
   await f.tick(8);
-  expect(prompt).toHaveBeenCalledWith("session", expect.stringContaining("Check project boundaries."));
+  expect(prompt).toHaveBeenCalledWith("session", expect.stringContaining("Check project boundaries."), expect.any(AbortSignal));
   expect(runDuringFeedback).toHaveBeenCalledWith(expect.objectContaining({ phase: "Implementing", returnedFrom: "Approval" }));
   expect(f.control.board().active[0]?.returnedFrom).toBeUndefined();
   expect(f.checked).toHaveBeenCalledTimes(2);
@@ -361,7 +394,7 @@ test("a question accepts one exact reply while the turn is still running, then r
   const prepare = f.ports.prepareCiRepair = vi.fn(async () => {});
   const record = vi.fn();
   const reply = "  Approved.\nKeep this layout.  ";
-  f.ports.prompt = vi.fn(async (id, _message, hidden) => {
+  f.ports.prompt = vi.fn(async (id, _message, _signal, hidden) => {
     if (!hidden) {
       await f.control.report(id, { kind: "question", detail: "Approve this mockup?" });
       expect(f.control.board().active[0]?.issue).toBe("question");
@@ -380,14 +413,14 @@ test("a question accepts one exact reply while the turn is still running, then r
   await vi.waitFor(() => expect(f.runs[0]?.step).toBe("merge"));
   await f.tick(4);
   expect(prepare).toHaveBeenCalledTimes(1);
-  expect(f.ports.prompt).toHaveBeenNthCalledWith(2, "session", expect.stringContaining(reply), true);
+  expect(f.ports.prompt).toHaveBeenNthCalledWith(2, "session", expect.stringContaining(reply), expect.any(AbortSignal), true);
   expect(f.control.board().active[0]?.issue).toBe("approval");
   expect(f.push).not.toHaveBeenCalled();
 });
 
 test("a reply during tracker handoff is recorded before the tracker releases the run", async () => {
   const f = fixture();
-  f.ports.prompt = vi.fn(async (id, _message, hidden) => {
+  f.ports.prompt = vi.fn(async (id, _message, _signal, hidden) => {
     await f.control.report(id, hidden ? { kind: "ready" } : { kind: "question", detail: "Question?" });
   });
   await f.tick(2);
@@ -405,7 +438,21 @@ test("a reply during tracker handoff is recorded before the tracker releases the
   expect(f.ports.prompt).toHaveBeenCalledTimes(1);
   release();
   await handoff;
-  await vi.waitFor(() => expect(f.ports.prompt).toHaveBeenNthCalledWith(2, "session", expect.stringContaining("Reply during handoff"), true));
+  await vi.waitFor(() => expect(f.ports.prompt).toHaveBeenNthCalledWith(2, "session", expect.stringContaining("Reply during handoff"), expect.any(AbortSignal), true));
+});
+
+test("cancelling a queued reply reports it in the session and prevents a resumed turn", async () => {
+  const f = fixture();
+  const prompt = vi.fn(async (id: string) => { await f.control.report(id, { kind: "question", detail: "Question?" }); });
+  f.ports.prompt = prompt;
+  await f.tick(3);
+  expect(await f.control.answer("session", "/saved", "My reply", () => {})).toBe(true);
+  expect(await f.control.cancelRun("id")).toBe(true);
+  f.control.wakeReplies();
+  await f.tick();
+  expect(prompt).toHaveBeenCalledTimes(1);
+  expect(f.ports.replyNotice).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "session" }), expect.stringContaining("cancelled"));
+  expect(f.control.board().recent).toContainEqual(expect.objectContaining({ outcome: "cancelled" }));
 });
 
 test("a queued reply rejected because the task moved is reported to its session", async () => {
@@ -437,4 +484,119 @@ test("questions hand off and resume, without exposing question text or approving
   await f.tick(9);
   expect(f.control.board().active[0]?.issue).toBe("approval");
   expect(f.push).not.toHaveBeenCalled();
+});
+
+test("cancelling an agent turn aborts only that turn and frees the worker for another task", async () => {
+  const f = fixture();
+  const started = resultGate<AbortSignal>();
+  f.ports.prompt = async (_id, _message, signal) => {
+    started.resolve(signal);
+    await new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+  };
+  await f.tick();
+  const tick = f.control.tick();
+  const signal = await started.promise;
+  expect(await f.control.removeRun("id")).toBe(false);
+  expect(await f.control.cancelRun("id")).toBe(true);
+  await tick;
+  expect(signal.aborted).toBe(true);
+  expect(await f.control.report("session", { kind: "ready" })).toBe(false);
+  expect(f.control.board().recent).toMatchObject([{ id: "id", outcome: "cancelled", sessionId: "session", sessionPath: "/saved" }]);
+  expect(f.runs[0]?.worktree).toBe("/work");
+  f.ports.tracker.queue = async () => [{ id: "id", title: "First", ticket: "T-1" }, { id: "other", title: "Second", ticket: "T-2" }];
+  await f.tick();
+  expect(f.control.board().active.map(run => run.id)).toEqual(["other"]);
+  expect(f.checked).not.toHaveBeenCalled();
+});
+
+test("cancels a waiting run and hides it without making the task eligible after a restart", async () => {
+  const f = fixture();
+  await f.tick(5);
+  expect(f.control.board().active[0]?.issue).toBe("approval");
+  expect(await f.control.cancelRun("id")).toBe(true);
+  expect(await f.control.cancelRun("id")).toBe(false);
+  expect(await f.control.removeRun("id")).toBe(true);
+  expect(f.status()).toBe("review");
+  expect(f.assignee()).toBe("human");
+  f.setStatus("todo");
+  f.ports.tracker.queue = async () => [{ id: "id", title: "First", ticket: "T-1" }];
+  f.restart();
+  await f.tick(3);
+  expect(f.control.board()).toMatchObject({ active: [], queue: [], recent: [] });
+  expect(f.runs[0]).toMatchObject({ sessionPath: "/saved", worktree: "/work" });
+});
+
+test("cancelling an in-flight push waits for remote confirmation without polling CI", async () => {
+  const f = fixture();
+  await f.tick(5);
+  await f.approve();
+  await f.tick();
+  const started = resultGate<void>();
+  const pushed = resultGate<"accepted">();
+  f.push.mockImplementationOnce(async () => { started.resolve(); return pushed.promise; });
+  f.ports.published = vi.fn().mockRejectedValueOnce(new Error("Offline")).mockResolvedValue(true);
+  const tick = f.control.tick();
+  await started.promise;
+  expect(await f.control.cancelRun("id")).toBe(true);
+  expect(f.control.board().active[0]?.cancelling).toBe(true);
+  expect(f.ports.published).not.toHaveBeenCalled();
+  expect(await f.control.removeRun("id")).toBe(false);
+  pushed.resolve("accepted");
+  await tick;
+  expect(f.control.board().recent).toEqual([]);
+  await f.tick();
+  expect(f.control.board().recent[0]).toMatchObject({ id: "id", outcome: "cancelled", pushOutcome: "published" });
+  expect(f.push).toHaveBeenCalledTimes(1);
+  expect(f.ci).not.toHaveBeenCalled();
+});
+
+test("cancelling running local checks stops that pipeline and never requests approval", async () => {
+  const f = fixture();
+  const started = resultGate<AbortSignal>();
+  f.checked.mockImplementationOnce(async (_path, _candidate, _run, signal) => {
+    started.resolve(signal!);
+    await new Promise<void>(resolve => signal!.addEventListener("abort", () => resolve(), { once: true }));
+    return { ok: false, detail: "Aborted" };
+  });
+  await f.tick(3);
+  const tick = f.control.tick();
+  const signal = await started.promise;
+  expect(await f.control.cancelRun("id")).toBe(true);
+  await tick;
+  await f.tick(3);
+  expect(signal.aborted).toBe(true);
+  expect(f.control.board().recent[0]?.outcome).toBe("cancelled");
+  expect(f.checked).toHaveBeenCalledTimes(1);
+  expect(f.status()).toBe("doing");
+  expect(f.push).not.toHaveBeenCalled();
+});
+
+test("explicit restart of a cancelled review creates a new run without reopening the old one", async () => {
+  const f = fixture();
+  await f.tick(5);
+  await f.control.cancelRun("id");
+  const reclaims = await Promise.all([f.control.restartRun("id"), f.control.restartRun("id")]);
+  expect(reclaims).toEqual([true, false]);
+  const fresh = f.control.board().active[0]!;
+  expect(fresh.id).not.toBe("id");
+  expect(fresh.sessionId).toBeUndefined();
+  expect(f.control.board().recent[0]).toMatchObject({ id: "id", outcome: "cancelled", sessionPath: "/saved" });
+  expect(await f.control.cancelRun("id")).toBe(false);
+  await f.tick();
+  expect(f.status()).toBe("doing");
+  expect(f.assignee()).toBe("factory");
+  expect(f.runs[1]).toMatchObject({ id: "id", attemptId: fresh.id, step: "implement" });
+  expect(f.runs[1]?.worktree).toBeUndefined();
+});
+
+test("reconciles an interrupted push cancellation from saved state without resending the push", async () => {
+  const f = fixture();
+  f.runs.push({ id: "id", ticket: "T-1", title: "Test", step: "cancelling", since: 0, attempts: 0,
+    candidate: { sha: "candidate", base: "base" }, confirmPush: true });
+  f.ports.published = vi.fn().mockResolvedValue(false);
+  f.restart();
+  await f.tick();
+  expect(f.control.board().recent[0]).toMatchObject({ outcome: "cancelled", pushOutcome: "not-published" });
+  expect(f.push).not.toHaveBeenCalled();
+  expect(f.ci).not.toHaveBeenCalled();
 });

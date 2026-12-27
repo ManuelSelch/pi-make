@@ -2,12 +2,13 @@ import { Text } from "@mantine/core";
 import { IconRobot } from "@tabler/icons-react";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { definePlugin, type PluginUI, type PluginUIHost, type PluginUIProviderProps } from "@manuelselch/pi-sdk/plugins";
-import { factoryContract, type Board, type HomeBoard } from "../contract.js";
+import { factoryContract, type Board, type HomeBoard, type RunScope } from "../contract.js";
 import { FactoryBoard } from "./Board.js";
 import { FactoryHomeOverview, FactoryHomeSection } from "./HomeOverview.js";
 import { Approval } from "./Approval.js";
 import { FactorySettings } from "./Settings.js";
 import { boardStyles } from "./styles.js";
+import type { RunAction, SessionLink } from "./RunActions.js";
 
 const Host = createContext<PluginUIHost | null>(null);
 function Provider({ host, children }: PluginUIProviderProps<ReactNode>) {
@@ -21,9 +22,13 @@ function FactoryHome() {
   const host = useContext(Host);
   return host && <ConnectedHome host={host}/>;
 }
-function openRunSession(host: PluginUIHost, run: Board["active"][number]) {
+function openRunSession(host: PluginUIHost, run: SessionLink) {
   if (run.sessionId && host.sessions.some(session => session.sessionId === run.sessionId)) { host.focusSession(run.sessionId); host.focusComposer(); }
   else if (run.sessionPath) host.openSavedSession?.(run.sessionPath);
+}
+async function submitRunAction(request: PluginUIHost["request"], refresh: () => void, scope: RunScope, action: RunAction, id: string) {
+  try { return await request(client => client.plugin(factoryContract)[action]({ ...scope, id })); }
+  finally { refresh(); }
 }
 function ConnectedHome({ host }: { host: PluginUIHost }) {
   const [snapshot, setSnapshot] = useState<HomeBoard>();
@@ -48,7 +53,7 @@ function ConnectedHome({ host }: { host: PluginUIHost }) {
   }, [connected, request, refreshKey]);
   if (!connected || !snapshot) return <FactoryHomeSection><Text role="status" size="sm" c="dimmed">{connected ? "Loading factory…" : "Factory server disconnected."}</Text></FactoryHomeSection>;
   return <>
-    <FactoryHomeOverview snapshot={snapshot} openSession={run => openRunSession(host, run)} openReview={(repo, run) => setReview({ id: run.id, repositoryId: repo.repositoryId, repository: repo.repository })} retryChecks={async (repo, run) => {
+    <FactoryHomeOverview snapshot={snapshot} runAction={(repo, action, id) => submitRunAction(request, refresh, { repositoryId: repo.repositoryId }, action, id)} openSession={run => openRunSession(host, run)} openReview={(repo, run) => setReview({ id: run.id, repositoryId: repo.repositoryId, repository: repo.repository })} retryChecks={async (repo, run) => {
       try { return await request(client => client.plugin(factoryContract)["retry-checks"]({ repositoryId: repo.repositoryId, id: run.id })); }
       finally { refresh(); }
     }}/>
@@ -84,7 +89,7 @@ function ConnectedPanel({ host }: { host: PluginUIHost }) {
   }, [sessionId, request, connected, refreshKey]);
   const board = snapshot?.sessionId === sessionId ? snapshot?.board : undefined;
   if (!connected || !board) return <Text role="status" p="md" size="sm" c="dimmed">{connected ? "Loading factory…" : "Factory server disconnected."}</Text>;
-  return <><style>{boardStyles}</style><FactoryBoard board={board} retryChecks={async id => {
+  return <><style>{boardStyles}</style><FactoryBoard board={board} runAction={sessionId ? (action, id) => submitRunAction(request, refresh, { sessionId }, action, id) : undefined} retryChecks={async id => {
     if (!sessionId) return false;
     try { return await request(client => client.plugin(factoryContract)["retry-checks"]({ sessionId, id })); }
     finally { refresh(); }

@@ -72,10 +72,16 @@ export class WebSocketTransport {
   recordPluginSessionNotice(id: string, text: string): void {
     this.chat.recordSessionNotice(this.publisher.rawId(id), text);
   }
-  async runPluginSessionTurn(id: string, message: string, hidden?: boolean): Promise<void> {
+  async runPluginSessionTurn(id: string, message: string, signal?: AbortSignal, hidden?: boolean): Promise<void> {
+    signal?.throwIfAborted();
     const raw = this.publisher.rawId(id);
+    const abort = () => { void Promise.resolve().then(() => this.chat.abort(raw)).catch(() => undefined); };
+    signal?.addEventListener("abort", abort, { once: true });
     try { await this.chat.prompt(raw, message, [], undefined, hidden ? "hidden" : "visible"); }
-    finally { void this.publisher.refreshAfterSessionWork(raw).catch(() => undefined); }
+    finally {
+      signal?.removeEventListener("abort", abort);
+      void this.publisher.refreshAfterSessionWork(raw).catch(() => undefined);
+    }
   }
   private async publishPluginSession(raw: string): Promise<string> {
     const id = this.publisher.wireId(raw);

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { MantineProvider } from "@mantine/core";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Board } from "../../contract.js";
 import { FactoryBoard } from "../Board.js";
@@ -60,4 +60,41 @@ test("local retry uses the graph, not a local-log button or duplicate state labe
   expect(screen.getByText("Local checks fail").closest('[data-active="true"]')).not.toBeNull();
   expect(screen.queryByRole("button", { name: "Local log" })).toBeNull();
   expect(screen.getAllByText("Implementing")).toHaveLength(1);
+});
+
+test("cancel and remove are separate confirmations and cancelled history links to the session", async () => {
+  const runAction = vi.fn().mockResolvedValue(true);
+  const openSession = vi.fn();
+  const active = { ...run, phase: "Approval" as const, issue: "approval" as const };
+  const view = (snapshot: Board) => <MantineProvider env="test"><FactoryBoard board={snapshot} runAction={runAction} openSession={openSession}/></MantineProvider>;
+  const { rerender } = render(view(board([active])));
+
+  fireEvent.click(screen.getByRole("button", { name: `Run actions: ${run.ticket}` }));
+  expect(screen.queryByRole("menuitem", { name: "Remove from history" })).toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Cancel run" }));
+  expect(runAction).not.toHaveBeenCalled();
+  let dialog = within(screen.getByRole("dialog", { name: "Cancel run?" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Keep run" }));
+  expect(runAction).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: `Run actions: ${run.ticket}` }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Cancel run" }));
+  dialog = within(screen.getByRole("dialog", { name: "Cancel run?" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel run" }));
+  expect(runAction).toHaveBeenLastCalledWith("cancel-run", run.id);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  rerender(view({ ...board([]), recent: [{ id: run.id, ticket: run.ticket, title: run.title, since: 0, outcome: "cancelled", sessionPath: "/saved", pushOutcome: "published", canRestart: true }] }));
+  expect(screen.getByText("Cancelled")).not.toBeNull();
+  expect(screen.getByText("Push reached main. Remote CI was not stopped.")).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: `Open session: ${run.ticket}` }));
+  expect(openSession).toHaveBeenCalledWith(expect.objectContaining({ sessionPath: "/saved" }));
+  fireEvent.click(screen.getByRole("button", { name: `Run actions: ${run.ticket}` }));
+  expect(screen.queryByRole("menuitem", { name: "Cancel run" })).toBeNull();
+  expect(screen.getByRole("menuitem", { name: "Restart run" })).not.toBeNull();
+  fireEvent.click(screen.getByRole("menuitem", { name: "Remove from history" }));
+  expect(runAction).toHaveBeenCalledTimes(1);
+  dialog = within(screen.getByRole("dialog", { name: "Remove from history?" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Remove from history" }));
+  expect(runAction).toHaveBeenLastCalledWith("remove-run", run.id);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });

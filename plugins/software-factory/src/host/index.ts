@@ -13,7 +13,7 @@ export interface FactoryServices {
   getSession(id: string): Promise<{ projectPath: string; sessionPath?: string; status: "idle" | "running" | "blocked" }>;
   createSession(projectPath: string): Promise<string>;
   openSavedSession(sessionPath: string): Promise<string>;
-  runSessionTurn(sessionId: string, message: string, hidden?: boolean): Promise<void>;
+  runSessionTurn(sessionId: string, message: string, signal?: AbortSignal, hidden?: boolean): Promise<void>;
   onSessionInput(handler: (id: string, input: { sessionPath?: string; isStreaming: boolean; text: string; record(text: string): void }) => Promise<boolean>): () => void;
   recordSessionNotice(sessionId: string, text: string): Promise<void>;
 }
@@ -94,8 +94,8 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
             const id = live ? run.sessionId : run.sessionPath && await services.openSavedSession(run.sessionPath);
             if (id) await services.recordSessionNotice(id, message);
           },
-          async prompt(id, message, hidden) {
-            try { await services.runSessionTurn(id, message, hidden); }
+          async prompt(id, message, cancellation, hidden) {
+            try { await services.runSessionTurn(id, message, AbortSignal.any([controller.signal, cancellation]), hidden); }
             finally {
               const session = await services.getSession(id).catch(() => undefined);
               const run = store.runs.find(item => item.sessionId === id);
@@ -242,6 +242,16 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
         async "retry-checks"({ id, ...input }) {
           const current = await scope(input);
           return current?.verified() ? current.loop.retryChecks(id).catch(() => false) : false;
+        },
+        async "cancel-run"({ id, ...input }) {
+          return await (await scope(input))?.loop.cancelRun(id).catch(() => false) ?? false;
+        },
+        async "remove-run"({ id, ...input }) {
+          return await (await scope(input))?.loop.removeRun(id).catch(() => false) ?? false;
+        },
+        async "restart-run"({ id, ...input }) {
+          const current = await scope(input);
+          return current?.verified() ? current.loop.restartRun(id).catch(() => false) : false;
         },
         async review({ id, ...input }) {
           const current = await scope(input);

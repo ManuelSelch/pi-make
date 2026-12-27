@@ -28,6 +28,31 @@
   background: transparent;
 }
 
+.folderRow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding-inline-end: 6px;
+  border: 1px solid transparent;
+  border-radius: var(--mantine-radius-sm);
+}
+
+.folderRow .row.row {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+}
+
+.folderRow:has(.row[aria-selected="true"]), .folderRow:focus-within {
+  border-color: var(--mantine-color-dimmed);
+}
+
+.pointerActive .folderRow:hover {
+  background: var(--mantine-color-default-hover);
+}
+
 .scope.scope {
   color: var(--mantine-color-dimmed);
   padding: 4px 6px;

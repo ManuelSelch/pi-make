@@ -11,7 +11,11 @@ export const reportSchema = z.discriminatedUnion("kind", [
 ]);
 export type Report = z.infer<typeof reportSchema>;
 const state = task.extend({
-  step: z.enum(["claim", "implement", "merge", "check", "approval", "push", "ci", "complete", "handoff", "blocked", "resume", "review", "done"]),
+  step: z.enum(["claim", "implement", "merge", "check", "approval", "push", "ci", "complete", "handoff", "blocked", "resume", "review", "done", "cancelling", "cancelled"]),
+  attemptId: z.string().uuid().optional(),
+  hidden: z.literal(true).optional(),
+  confirmPush: z.literal(true).optional(),
+  pushOutcome: z.enum(["published", "not-published"]).optional(),
   since: z.number(), attempts: z.number().int().nonnegative(),
   worktree: z.string().optional(), sessionId: z.string().optional(), sessionPath: z.string().optional(),
   turn: z.enum(["implement", "merge"]).optional(), inTurn: z.boolean().optional(), report: reportSchema.optional(),

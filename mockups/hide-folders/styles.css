@@ -1,0 +1,33 @@
+body { margin: 0; color: #242733; }
+.app-backdrop { min-height: 100dvh; display: flex; background: #e7e8eb; }
+.app-backdrop::before { content: ""; position: fixed; inset: 0; background: #20222854; }
+.app-sidebar { width: 215px; padding: 25px 20px; background: #f0f1f3; display: flex; flex-direction: column; gap: 20px; }
+.app-content { flex: 1; padding: 26px; }
+.app-content h1 { font-size: 24px; }
+.app-content div { height: 75px; margin: 12px 0; border-top: 1px solid #cfd1d7; }
+.quick-open {
+  position: fixed; isolation: isolate; display: flex; flex-direction: column;
+  top: clamp(24px, 6dvh, 68px); left: 50%; transform: translateX(-50%);
+  width: min(760px, calc(100vw - 28px)); max-height: 86dvh; min-height: min(390px, 86dvh);
+  background: #f5f6f8; border: 1px solid #d5d8e1; border-radius: 12px;
+  padding: 10px; box-shadow: 0 22px 76px #12152038;
+}
+.search-input { background: transparent; border: 0; border-radius: 5px; font-size: 21px; height: 48px; color: inherit; }
+.search-input:focus-visible { outline: 1px solid #aeb4c2; outline-offset: -2px; }
+.scopes { display: flex; gap: 5px; overflow-x: auto; padding: 7px 4px 10px; flex-shrink: 0; }
+.scope.scope { color: #5b6272; white-space: nowrap; padding: 6px 8px; font-size: 14px; }
+.scope[aria-pressed="true"] { color: #242733; text-decoration: underline; text-underline-offset: 6px; }
+.scope:focus-visible, .folder-menu:focus-visible { outline: 2px solid #6f7a94; outline-offset: -2px; }
+.results { overflow: auto; flex: 1; }
+.result { display: flex; align-items: center; gap: 4px; padding-right: 7px; border: 1px solid transparent; border-radius: 5px; }
+.result[data-first], .result:focus-within { border-color: #656c7d; }
+.result:hover { background: #eef0f4; }
+.result-action.result-action { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 10px 12px; color: inherit; }
+.result-icon { flex-shrink: 0; color: #616a7d; }
+.result-label { display: grid; min-width: 0; line-height: 1.28; }
+.result-name { font-size: 17px; }
+.result-detail { color: #596173; font-size: 13px; overflow-wrap: anywhere; }
+.folder-menu { flex-shrink: 0; }
+.notice { padding: 8px 12px 3px; color: #4b5364; font-size: 13px; overflow-wrap: anywhere; }
+.empty { padding: 10px 12px; color: #596173; }
+.dialog-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }

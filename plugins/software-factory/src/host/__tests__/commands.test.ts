@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
@@ -46,6 +46,8 @@ test("uses readable, distinct branch and folder names with Git-safe slugs", asyn
     const restarted = createCommands(f.config, new AbortController().signal, async () => {});
     expect(await restarted.checkout({ ...item, worktree: path })).toBe(path);
     expect(await restarted.checkout({ ...item, id: "another-task", worktree: other })).toBe(other);
+    expect(await f.commands.checkout({ ...item, attemptId: randomUUID() })).not.toBe(path);
+    await access(path);
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
@@ -74,10 +76,42 @@ test("uses a separate worktree, checks the integrated SHA, and reconciles repeat
     const result = await f.commands.integrate(f.item);
     if (result.kind !== "ready") throw new Error("expected integrated candidate");
     expect(await f.commands.check(path, result.candidate, f.item)).toEqual({ ok: true, detail: "" });
+    expect(await f.commands.published(result.candidate.sha)).toBe(false);
+    const cancelled = AbortSignal.abort();
+    await expect(f.commands.push(path, result.candidate, cancelled)).rejects.toMatchObject({ name: "AbortError" });
+    expect(await f.commands.published(result.candidate.sha)).toBe(false);
     expect(await f.commands.push(path, result.candidate)).toBe("accepted");
+    expect(await f.commands.published(result.candidate.sha)).toBe(true);
     expect(await f.commands.push(path, result.candidate)).toBe("accepted");
     expect(f.raw("-C", f.remote, "rev-parse", "main")).toBe(result.candidate.sha);
     expect(f.git("rev-parse", "HEAD")).toBe(result.candidate.base);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("cancelling local checks waits for the pipeline's signal handler to finish", async () => {
+  const f = await setup();
+  const controller = new AbortController();
+  try {
+    const path = await f.commands.checkout(f.item);
+    await writeFile(join(path, "feature.txt"), "agent edit\n");
+    const result = await f.commands.integrate(f.item);
+    if (result.kind !== "ready") throw new Error("expected integrated candidate");
+    const ready = join(f.root, "ready");
+    const stopped = join(f.root, "stopped");
+    await writeFile(f.pipelineModule, `import { writeFile } from 'node:fs/promises';
+      import { setTimeout } from 'node:timers/promises';
+      export class Pipeline { async run(_, { signal }) {
+        const finish = new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+        const timer = setInterval(() => {}, 1000);
+        try { await writeFile(${JSON.stringify(ready)}, ''); await finish; await setTimeout(30); await writeFile(${JSON.stringify(stopped)}, ''); }
+        finally { clearInterval(timer); }
+        return [{ suite: 'unit', outcome: 'cancelled' }];
+      } }`);
+    const checked = f.commands.check(path, result.candidate, f.item, controller.signal);
+    try { await expect.poll(() => access(ready).then(() => true, () => false), { timeout: 5000 }).toBe(true); }
+    finally { controller.abort(); await checked; }
+    await expect(checked).resolves.toMatchObject({ ok: false });
+    await access(stopped);
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
