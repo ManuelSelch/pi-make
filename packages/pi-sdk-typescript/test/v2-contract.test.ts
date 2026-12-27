@@ -32,7 +32,7 @@ describe("v2-only contract", () => {
 
   it("enforces scope, bounded IDs, safe counters, JSON and prompt discrimination", () => {
     expect(requestSchema.safeParse(request("message.send", { message: "hello" })).success).toBe(false);
-    expect(requestSchema.parse(request("message.send", { message: "  hello  " }, "s")).params).toEqual({ message: "hello" });
+    expect(requestSchema.parse(request("message.send", { message: "  hello  " }, "s")).params).toEqual({ message: "  hello  " });
     expect(requestSchema.safeParse(request("server.ping", {}, "app")).success).toBe(false);
     expect(requestSchema.safeParse({ ...request("server.ping"), requestId: "r".repeat(129) }).success).toBe(false);
     expect(snapshotSchema.safeParse({ ...snapshot, throughSequence: Number.MAX_SAFE_INTEGER + 1 }).success).toBe(false);

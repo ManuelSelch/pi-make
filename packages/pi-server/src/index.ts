@@ -40,6 +40,8 @@ export interface CatalogueOptions {
 export type { ScopedSession, SessionScope, SessionScopeOptions } from "./application/session-scope.js";
 import type { ScopedSession, SessionScope, SessionScopeOptions } from "./application/session-scope.js";
 
+export type SessionInputHandler = (sessionId: string, input: { sessionPath?: string; isStreaming: boolean; text: string; record(text: string): void }) => Promise<boolean>;
+
 export interface ServerPluginServices {
   /** Runtime closure/replacement, not browser navigation or disconnect. */
   onSessionEnded(listener: (sessionId: string) => void): () => void;
@@ -54,7 +56,10 @@ export interface ServerPluginServices {
   /** Reopens trusted server-local session history and returns its live public id. */
   openSavedSession(sessionPath: string): Promise<string>;
   /** Waits for an admitted host-originated turn to settle. */
-  runSessionTurn(sessionId: string, message: string): Promise<void>;
+  runSessionTurn(sessionId: string, message: string, hidden?: boolean): Promise<void>;
+  /** Intercept plain browser input before Pi admission; return false to leave native steering alone. */
+  onSessionInput(handler: SessionInputHandler): () => void;
+  recordSessionNotice(sessionId: string, text: string): Promise<void>;
   /** Continues a session's conversation in another checkout, returning its public id. */
   relocateSession(sessionId: string, projectPath: string): Promise<string>;
   /** Archives or restores a saved conversation by its server-local path. */
@@ -101,6 +106,7 @@ interface ServerResources {
   transport?: WebSocketTransport;
   application?: ChatApplicationService;
   endedListeners: Set<(sessionId: string) => void>;
+  inputHandlers: Set<SessionInputHandler>;
 }
 
 function createPluginServices(resources: ServerResources): ServerPluginServices {
@@ -137,9 +143,17 @@ function createPluginServices(resources: ServerResources): ServerPluginServices 
       if (!resources.transport) throw new Error("Server application is not ready.");
       return resources.transport.openPluginSession(path);
     },
-    runSessionTurn: async (id, message) => {
+    runSessionTurn: async (id, message, hidden) => {
       if (!resources.transport) throw new Error("Server application is not ready.");
-      await resources.transport.runPluginSessionTurn(id, message);
+      await resources.transport.runPluginSessionTurn(id, message, hidden);
+    },
+    onSessionInput: handler => {
+      resources.inputHandlers.add(handler);
+      return () => { resources.inputHandlers.delete(handler); };
+    },
+    recordSessionNotice: async (id, text) => {
+      if (!resources.transport) throw new Error("Server application is not ready.");
+      resources.transport.recordPluginSessionNotice(id, text);
     },
     relocateSession: async (sessionId, projectPath) => {
       if (!resources.transport) throw new Error("Server application is not ready.");
@@ -175,7 +189,7 @@ async function cleanupResources(teardown: (() => void | Promise<void>)[]): Promi
 
 export async function createPiServer(options: PiServerOptions = {}): Promise<PiServer> {
   const allowedOrigins = validatedBrowserOrigins(options.allowedBrowserOrigins ?? []);
-  const resources: ServerResources = { endedListeners: new Set() };
+  const resources: ServerResources = { endedListeners: new Set(), inputHandlers: new Set() };
   const services = createPluginServices(resources);
   if ((options.pluginCatalog || options.discoverPlugins) && options.plugins) throw new Error("Choose pluginCatalog or explicit plugins, not both.");
   const bundled = options.pluginCatalog ?? [];
@@ -227,7 +241,13 @@ export async function createPiServer(options: PiServerOptions = {}): Promise<PiS
     teardown.unshift(async () => {
       if (httpServer.listening) await new Promise<void>((done, reject) => httpServer.close(error => error ? reject(error) : done()));
     });
-    const chat = new ChatApplicationService(options.runtime, factory, projects, options.restart);
+    const chat = new ChatApplicationService(options.runtime, factory, projects, options.restart, async (raw, input) => {
+      if (!resources.inputHandlers.size) return false;
+      const id = resources.transport?.viewSessionId(raw);
+      if (!id) return false;
+      for (const handler of resources.inputHandlers) if (await handler(id, input)) return true;
+      return false;
+    });
     resources.application = chat;
     teardown.push(() => { resources.application = undefined; return chat.dispose(); });
     const connection = new WebSocketTransport(httpServer, chat, options.logger, pluginRpc, catalog?.resolveAttachments ?? options.resolveAttachments, catalog?.management, options.diagnostics?.slowRequestMs, allowedOrigins);

@@ -9,7 +9,7 @@ export const boardSchema = z.object({
   active: z.array(task.extend({
     phase: z.enum(phases), since: z.number(), issue: z.enum(["local", "ci", "merge", "question", "approval", "review"]).optional(),
     returnedFrom: z.enum(["Merge", "Local checks", "Approval", "CI on main"]).optional(),
-    canRetryChecks: z.boolean().optional(), reason: z.string().max(800).optional(), sessionId: z.string().optional(), sessionPath: z.string().optional(), ciUrl: z.string().url().optional(),
+    replyQueued: z.boolean().optional(), canRetryChecks: z.boolean().optional(), reason: z.string().max(800).optional(), sessionId: z.string().optional(), sessionPath: z.string().optional(), ciUrl: z.string().url().optional(),
   })),
   queue: z.array(task),
   recent: z.array(task.extend({ since: z.number(), ciUrl: z.string().url().optional() })),

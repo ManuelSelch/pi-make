@@ -875,9 +875,7 @@
           "properties": {
             "message": {
               "type": "string",
-              "maxLength": 1048576,
-              "pattern": "\\S",
-              "x-pi-normalization": "trim"
+              "maxLength": 1048576
             },
             "attachments": {
               "maxItems": 4,
@@ -912,7 +910,28 @@
           },
           "required": [
             "message"
-          ]
+          ],
+          "if": {
+            "not": {
+              "required": [
+                "attachments"
+              ],
+              "properties": {
+                "attachments": {
+                  "type": "array",
+                  "minItems": 1
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "message": {
+                "type": "string",
+                "pattern": "\\S"
+              }
+            }
+          }
         },
         "sessionId": {
           "type": "string",

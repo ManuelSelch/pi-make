@@ -18,15 +18,16 @@ function CiLink({ url }: { url?: string }) {
 
 function Loop({ run }: { run: Run }) {
   const index = phases.indexOf(run.phase);
-  return <div className="sf-map" data-blocked={run.issue === "question"}>
+  const waiting = run.issue === "question" || run.replyQueued;
+  return <div className="sf-map" data-blocked={!!waiting}>
     <ol className="sf-steps" aria-label="Run progress">
       {phases.map((phase, i) => {
         const failed = (run.issue === "local" && phase === "Local checks") || (run.issue === "ci" && phase === "CI on main");
-        const blocked = i === index && run.issue === "question";
+        const blocked = i === index && waiting;
         const current = i === index && !blocked;
         const passed = i < index;
         return <li key={phase} aria-current={current ? "step" : undefined} data-step={failed ? "failed" : passed ? "passed" : current ? "current" : "pending"}>
-          {blocked && <span className="sf-blocked" aria-current="step"><span>Blocked</span><span className="sf-dot" aria-hidden="true"><IconCircle size={7} fill="currentColor"/></span></span>}
+          {blocked && <span className="sf-blocked" aria-current="step"><span role={run.replyQueued ? "status" : undefined}>{run.replyQueued ? "Reply queued" : "Blocked"}</span><span className="sf-dot" aria-hidden="true"><IconCircle size={7} fill="currentColor"/></span></span>}
           <span className="sf-dot" aria-hidden="true">{failed ? "!" : passed ? <IconCheck size={11}/> : current ? <IconCircle size={7} fill="currentColor"/> : "·"}</span>
           <span>{phase}{failed && <span className="sr-only"> failed on the previous attempt</span>}</span>
         </li>;

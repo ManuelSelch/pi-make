@@ -54,6 +54,20 @@ test("keeps more handoffs in the full workflow and excludes unavailable reposito
   expect(screen.getByRole("button", { name: "Review changes: REVIEW-3" })).toBeDefined();
 });
 
+test("reports a queued reply in the compact Home and workflow, then shows Implementing", () => {
+  const view = (replyQueued: boolean) => <MantineProvider env="test"><FactoryHomeOverview
+    snapshot={{ status: "ready", repositories: [repo("alpha", [{ ...run, phase: "Implementing", issue: undefined, replyQueued }])] }}
+    openReview={vi.fn()} openSession={vi.fn()} retryChecks={vi.fn()}/></MantineProvider>;
+  const { rerender } = render(view(true));
+  const summary = screen.getByRole("region", { name: "Factory" });
+  expect(within(summary).getByRole("status").textContent).toBe("Reply queued");
+  fireEvent.click(within(summary).getByRole("button", { name: "Show full workflow" }));
+  expect(screen.getByRole("list", { name: "Run progress: Reply queued" })).toBeDefined();
+  rerender(view(false));
+  expect(screen.queryByText("Reply queued")).toBeNull();
+  expect(screen.getByRole("list", { name: "Run progress: Implementing" })).toBeDefined();
+});
+
 test("shows branches only on affected runs and scopes review from Home", () => {
   const openReview = vi.fn();
   const alpha = repo("alpha", [run]);

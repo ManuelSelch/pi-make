@@ -13,12 +13,14 @@ export interface FactoryServices {
   getSession(id: string): Promise<{ projectPath: string; sessionPath?: string; status: "idle" | "running" | "blocked" }>;
   createSession(projectPath: string): Promise<string>;
   openSavedSession(sessionPath: string): Promise<string>;
-  runSessionTurn(sessionId: string, message: string): Promise<void>;
+  runSessionTurn(sessionId: string, message: string, hidden?: boolean): Promise<void>;
+  onSessionInput(handler: (id: string, input: { sessionPath?: string; isStreaming: boolean; text: string; record(text: string): void }) => Promise<boolean>): () => void;
+  recordSessionNotice(sessionId: string, text: string): Promise<void>;
 }
 const empty = (status: Board["status"]): Board => ({ status, branch: "main", active: [], queue: [], recent: [] });
 const missing = (kind: Selection["kind"]): Selection => ({ kind, accounts: [] });
 type Kaneo = RemoteContractClient<typeof kaneoFactoryContract>;
-type ActiveSetup = { loop: ReturnType<typeof createCoordinator>; matches: (path: string) => Promise<boolean>; stop(): void; verified(): boolean };
+type ActiveSetup = { loop: ReturnType<typeof createCoordinator>; matches: (path: string) => Promise<boolean>; wake(): void; stop(): void; verified(): boolean };
 
 export function createFactoryPlugin(services: FactoryServices, agentDirectory?: string) {
   const active = new Map<string, ActiveSetup>();
@@ -40,16 +42,6 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
       if (id && managing(id) && ["ask_user", "quiz", "pipeline_configure"].includes(event.toolName))
         return { block: true, reason: "Use factory_report with a question or blocker so the Factory can pause and release this worker." };
     });
-    pi.on("input", async (event, ctx) => {
-      if (!active.size || sessions.signal.aborted || event.source === "extension" || event.images?.length || event.text.startsWith("/") || event.text.startsWith("!")) return;
-      const id = sessions.viewSessionId(ctx.sessionManager.getSessionId());
-      if (!id) return;
-      const path = ctx.sessionManager.getSessionFile();
-      for (const { loop } of active.values()) {
-        if (path) await loop.bindBlockedSession(path, id);
-        if (await loop.answer(id, event.text)) return { action: "handled" };
-      }
-    });
   };
   const plugin = definePlugin({
     id: "software-factory", provides: [factoryContract], requires: [kaneoFactoryContract],
@@ -62,6 +54,17 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
       let configuring = false;
       let reconfiguring: string | undefined;
       context.onCleanup(() => { for (const current of active.values()) current.stop(); active.clear(); });
+      context.onCleanup(services.onSessionInput(async (id, input) => {
+        if (context.signal.aborted) return false;
+        for (const current of active.values()) {
+          if (await current.loop.answer(id, input.sessionPath, input.text, input.record)) {
+            current.wake();
+            return true;
+          }
+          if (!input.isStreaming && current.loop.managesTurn(id)) throw new Error("Factory is transitioning between steps. Wait until the turn starts before steering.");
+        }
+        return false;
+      }));
 
       async function start(setup: RepositorySetup) {
         const id = repoId(setup.target.repository);
@@ -86,8 +89,13 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
             if (opened.projectPath !== run.worktree || opened.status !== "idle") throw new Error("Factory session is not ready.");
             return { sessionId: id, sessionPath: opened.sessionPath };
           },
-          async prompt(id, message) {
-            try { await services.runSessionTurn(id, message); }
+          async replyNotice(run, message) {
+            const live = run.sessionId && await services.getSession(run.sessionId).catch(() => undefined);
+            const id = live ? run.sessionId : run.sessionPath && await services.openSavedSession(run.sessionPath);
+            if (id) await services.recordSessionNotice(id, message);
+          },
+          async prompt(id, message, hidden) {
+            try { await services.runSessionTurn(id, message, hidden); }
             finally {
               const session = await services.getSession(id).catch(() => undefined);
               const run = store.runs.find(item => item.sessionId === id);
@@ -111,7 +119,8 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
           }
           if (verified && reconfiguring !== id && !controller.signal.aborted && !context.signal.aborted) await loop.tick();
         }
-        return { loop, matches: commands.inRepository, verified: () => verified && reconfiguring !== id && !controller.signal.aborted, stop: () => { controller.abort(); clearInterval(timer); } };
+        const ready = () => verified && reconfiguring !== id && !controller.signal.aborted && !context.signal.aborted;
+        return { loop, matches: commands.inRepository, wake: () => { if (ready()) loop.wakeReplies(); }, verified: ready, stop: () => { controller.abort(); clearInterval(timer); } };
       }
       async function scope(input: RunScope) {
         if ("repositoryId" in input) return active.get(input.repositoryId);

@@ -3,8 +3,8 @@ import { requestSchema, PROTOCOL_VERSION, eventSchema, parseResponse, slashComma
 import { snapshotEvent, coreEvent, snapshotData, presentationEvent } from "../../../testing/infra/v2-fixtures.js";
 describe("v2 contract", () => {
   const command = (method: string, params: object, sessionId?: string) => ({ version: PROTOCOL_VERSION, type: "request", requestId: "r", method, params, ...(sessionId ? { sessionId } : {}) });
-  it("trims nonempty prompt params and rejects v1, blank input and wrapped features", () => {
-    expect(requestSchema.parse(command("message.send", { message: " hello " }, "s"))).toMatchObject({ params: { message: "hello" } });
+  it("preserves exact prompt text and rejects v1, blank input and wrapped features", () => {
+    expect(requestSchema.parse(command("message.send", { message: " hello " }, "s"))).toMatchObject({ params: { message: " hello " } });
     expect(() => requestSchema.parse({ ...command("message.send", { message: "hi" }, "s"), version: 1 })).toThrow();
     expect(() => requestSchema.parse(command("message.send", { message: " " }, "s"))).toThrow();
     expect(() => requestSchema.parse(command("runFeature", { featureId: "model.select", input: { model: "p/m" } }, "s"))).toThrow();

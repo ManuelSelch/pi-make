@@ -23,6 +23,16 @@ test("question state moves the active dot above Implementing and links only to t
   expect(openSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "pi-session" }));
 });
 
+test("a queued reply replaces the blocked step, then the same run shows Implementing", () => {
+  const view = (active: Board["active"]) => <MantineProvider env="test"><FactoryBoard board={board(active)}/></MantineProvider>;
+  const { rerender } = render(view([{ ...run, replyQueued: true }]));
+  expect(screen.getByText("Reply queued").closest('[aria-current="step"]')).not.toBeNull();
+  expect(screen.getByText("Implementing").closest('[aria-current="step"]')).toBeNull();
+  rerender(view([run]));
+  expect(screen.queryByText("Reply queued")).toBeNull();
+  expect(screen.getByText("Implementing").closest('[aria-current="step"]')).not.toBeNull();
+});
+
 test("a checked candidate waits in Approval and asks to open its review", () => {
   const openReview = vi.fn();
   render(<MantineProvider env="test"><FactoryBoard board={board([{ ...run, phase: "Approval", issue: "approval" }])} openReview={openReview}/></MantineProvider>);

@@ -55,6 +55,7 @@ test("Home isolates same-ID runs and retains other repositories when a binding i
     const service = createFactoryPlugin({
       getSession,
       createSession: vi.fn(), openSavedSession: vi.fn(), runSessionTurn: vi.fn(),
+      onSessionInput: () => () => {}, recordSessionNotice: vi.fn(),
     }, directory);
     const host = await service.plugin.host!();
     let rpc!: RemoteContractImplementation<typeof factoryContract>;

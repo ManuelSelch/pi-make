@@ -17,6 +17,32 @@ function service(archiveSpy = vi.fn(async () => {})) {
   return { chat: new ChatApplicationService(runtime, factory, projectSessions), runtime, archiveSpy, newSessionSpy };
 }
 
+it("gives the session input handler the exact reply without starting another turn", async () => {
+  const recordTranscriptMessage = vi.fn();
+  const runtime = Object.assign(new FakeRuntimeAdapter("factory"), { recordTranscriptMessage });
+  const prompt = vi.spyOn(runtime, "prompt");
+  const chat = new ChatApplicationService(runtime, { openSession: vi.fn(), continueProject: vi.fn(), newSession: vi.fn() }, undefined, undefined,
+    async (id, input) => {
+      expect(id).toBe("factory");
+      if (input.text === "Duplicate reply") throw new Error("A Factory reply is already queued for this question.");
+      if (!input.text.includes("Approved")) return false;
+      input.record(input.text);
+      return true;
+    });
+  const reply = "  Approved!\nKeep this layout.  ";
+  await expect(chat.prompt("factory", reply)).resolves.toBe("factory");
+  expect(recordTranscriptMessage).toHaveBeenCalledExactlyOnceWith("user", reply);
+  expect(prompt).not.toHaveBeenCalled();
+  const events = vi.fn();
+  chat.subscribe(events);
+  await expect(chat.prompt("factory", "Duplicate reply")).rejects.toThrow("already queued");
+  expect(events).toHaveBeenCalledWith("factory", expect.objectContaining({ type: "notification", level: "error", message: expect.stringContaining("already queued") }));
+  expect(prompt).not.toHaveBeenCalled();
+  await chat.prompt("factory", "Approved reply and Factory instructions", [], undefined, "hidden");
+  expect(prompt).toHaveBeenCalledExactlyOnceWith("Approved reply and Factory instructions", [], undefined, "hidden");
+  await chat.dispose();
+});
+
 describe("convergent history opening", () => {
   it("opens one runtime for concurrent canonical and symlink paths", async () => {
     const folder = await mkdtemp(join(tmpdir(), "pi-open-"));

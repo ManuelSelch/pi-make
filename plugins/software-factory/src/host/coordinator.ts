@@ -21,7 +21,8 @@ export interface Ports {
   };
   checkout(run: Run): Promise<string>;
   session(run: Run): Promise<{ sessionId: string; sessionPath?: string }>;
-  prompt(id: string, message: string): Promise<void>;
+  prompt(id: string, message: string, hidden?: boolean): Promise<void>;
+  replyNotice(run: Run, message: string): Promise<void>;
   prepareCiRepair?(path: string): Promise<void>;
   integrate(run: Run): Promise<{ kind: "conflict" } | { kind: "changed" } | { kind: "ready"; candidate: Candidate }>;
   check(path: string, candidate: Candidate, run: Run): Promise<{ ok: boolean; detail: string } | { kind: "busy" | "changed" | "moved" }>;
@@ -55,10 +56,12 @@ export function createCoordinator(ports: Ports) {
   const workers = new Set<string>();
   const busy = new Set<string>();
   const retryAfter = new Map<string, number>();
+  const accepting = new Map<string, Promise<void>>();
   const rules = ports.describe();
   const workerLimit = rules.workerLimit ?? defaultWorkerLimit;
   const coolingDown = (run: Run) => (retryAfter.get(run.id) ?? 0) > Date.now();
-  const needsTurn = (run: Run) => run.step === "implement" && !run.inTurn;
+  const resumingReply = (run: Run) => run.step === "resume" && !!run.answer;
+  const needsTurn = (run: Run) => (run.step === "implement" && !run.inTurn) || resumingReply(run);
   const waiting = new Set<Run["step"]>(["done", "review", "blocked", "approval"]);
 
   // Reserve synchronously before the first await. Reports are part of an already-reserved turn.
@@ -77,10 +80,17 @@ export function createCoordinator(ports: Ports) {
     await save();
   };
   const handoff = (run: Run, reason: string, isQuestion = false) => move(run, "handoff", { reason, issue: isQuestion ? "question" : "review", inTurn: false });
+  async function rejectReply(run: Run, reason: string, delivered = false) {
+    await accepting.get(run.id);
+    if (run.answer || delivered) await ports.replyNotice(run, `Factory could not resume with your reply: ${reason}`).catch(() => undefined);
+    await move(run, "review", { issue: "review", reason, answer: undefined, inTurn: false });
+  }
+  const awaitingReply = (run: Run) => (run.inTurn && run.report?.kind === "question") ||
+    (run.issue === "question" && (run.step === "handoff" || run.step === "blocked"));
   async function stillOwned(run: Run) {
     const task = await ports.tracker.lookup(run.id);
     if (task.status === rules.progress && task.assigneeId === rules.factory) return true;
-    await move(run, "review", { issue: "review", reason: "The task status or assignee changed in Kaneo. No further work was dispatched." });
+    await rejectReply(run, "The task status or assignee changed in Kaneo. No further work was dispatched.");
     return false;
   }
   async function repair(run: Run, issue: "merge" | "local" | "ci", request: string) {
@@ -106,29 +116,27 @@ export function createCoordinator(ports: Ports) {
         if (task.status === rules.progress && task.assigneeId === rules.factory) {
           await tracker.move(run.id, rules.review, rules.progress, rules.factory);
         } else if (task.status !== rules.review) {
-          return move(run, "review", { issue: "review", reason: "The task changed before the handoff could be recorded." });
+          return rejectReply(run, "The task changed before the handoff could be recorded.");
         }
         const current = await tracker.lookup(run.id);
         if (stopped()) return;
         if (current.status === rules.review && current.assigneeId === rules.factory) await tracker.assign(run.id, rules.reviewer, rules.review, rules.factory);
         else if (current.status !== rules.review || current.assigneeId !== rules.reviewer)
-          return move(run, "review", { issue: "review", reason: "The reviewer or status changed in Kaneo." });
-        return move(run, run.issue === "question" ? "blocked" : run.issue === "approval" ? "approval" : "review", { reviewerOwns: true });
+          return rejectReply(run, "The reviewer or status changed in Kaneo.");
+        return move(run, run.issue === "question" ? run.answer ? "resume" : "blocked" : run.issue === "approval" ? "approval" : "review", { reviewerOwns: true });
       }
       case "resume": {
         const current = await tracker.lookup(run.id);
         if (stopped()) return;
         if (!run.reviewerOwns || ![rules.review, rules.progress].includes(current.status) || ![rules.reviewer, rules.factory].includes(current.assigneeId ?? ""))
-          return move(run, "review", { issue: "review", reason: "The task changed while awaiting review." });
+          return rejectReply(run, "The task changed while awaiting review.");
         if (current.assigneeId === rules.reviewer) await tracker.assign(run.id, rules.factory, current.status, rules.reviewer);
         const verified = await tracker.lookup(run.id);
         if (stopped()) return;
         if (verified.assigneeId !== rules.factory || ![rules.review, rules.progress].includes(verified.status))
-          return move(run, "review", { issue: "review", reason: "The task changed while resuming." });
+          return rejectReply(run, "The task changed while resuming.");
         if (verified.status === rules.review) await tracker.move(run.id, rules.progress, rules.review, rules.factory);
-        const next = run.resumeTo ?? "implement";
-        const request = run.request ?? (run.answer ? `Resume after the user's answer:\n${run.answer}` : undefined);
-        return move(run, next, { request, answer: undefined, resumeTo: undefined, reviewerOwns: false, issue: run.turn === "merge" ? "merge" : undefined });
+        return move(run, run.resumeTo ?? "implement", { resumeTo: undefined, reviewerOwns: false, reason: undefined, issue: !run.answer && run.turn === "merge" ? "merge" : undefined });
       }
       case "complete": {
         const task = await tracker.lookup(run.id);
@@ -144,20 +152,31 @@ export function createCoordinator(ports: Ports) {
     if (!await stillOwned(run) || stopped()) return;
     switch (run.step) {
       case "implement": {
-        if (run.inTurn) return handoff(run, "The server was interrupted during a Pi turn. Review the saved session before continuing.");
+        if (run.inTurn) {
+          if (run.report?.kind === "question") return handoff(run, "The Pi session has a question for you.", true);
+          return handoff(run, "The server was interrupted during a Pi turn. Review the saved session before continuing.");
+        }
+        const answer = run.answer;
         try {
           const path = await ports.checkout(run);
           run.worktree = path;
-          if (run.issue === "ci") await ports.prepareCiRepair?.(path);
+          if (run.issue === "ci" && !answer) await ports.prepareCiRepair?.(path);
           const session = await ports.session(run);
           if (stopped()) return;
-          const request = run.request ?? `Kaneo task ${run.ticket}: ${run.title}\n\n${await tracker.description(run.id)}`;
+          const request = answer
+            ? `Continue the current task in this session using the user's reply below. Chat feedback or mockup approval is not authorization to publish.\n\n${answer}`
+            : run.request ?? `Kaneo task ${run.ticket}: ${run.title}\n\n${await tracker.description(run.id)}`;
           if (stopped()) return;
-          Object.assign(run, session, { inTurn: true, report: undefined });
+          Object.assign(run, session, { inTurn: true, report: undefined, answer: undefined });
           await save();
           if (stopped()) return;
-          await ports.prompt(session.sessionId, `${kickoff}\n\n${request}`);
-        } catch { if (!stopped()) await handoff(run, "The Pi session or checkout could not complete its turn. Inspect the worktree and session."); return; }
+          await ports.prompt(session.sessionId, `${kickoff}\n\n${request}`, ...(answer ? [true] as const : []));
+        } catch {
+          if (stopped()) return;
+          const reason = "The Pi session or checkout could not complete its turn. Inspect the worktree and session.";
+          if (answer || run.answer) return rejectReply(run, reason, !!answer);
+          return handoff(run, reason);
+        }
         if (stopped()) return;
         const report = run.report as Report | undefined;
         if (report?.kind === "question") return handoff(run, "The Pi session has a question for you.", true);
@@ -244,7 +263,18 @@ export function createCoordinator(ports: Ports) {
     return patch.trim() ? { id, ticket: run.ticket, revision: reviewId, ...candidate, patch, target: rules.target } : null;
   }
 
+  const canDispatch = (run: Run) => !busy.has(run.id) && !accepting.has(run.id) && !waiting.has(run.step) && !coolingDown(run) &&
+    (!needsTurn(run) || workers.size < workerLimit) && (run.step !== "push" || !pushing);
+
+  function wakeReplies() {
+    if (stopped()) return;
+    for (const run of [...ports.runs].sort((a, b) => a.since - b.since)) {
+      if (run.answer && canDispatch(run)) void dispatch(run);
+    }
+  }
+
   function dispatch(run: Run, fresh = false) {
+    const resume = resumingReply(run);
     const turn = needsTurn(run);
     const push = run.step === "push";
     if (turn) workers.add(run.id);
@@ -253,6 +283,8 @@ export function createCoordinator(ports: Ports) {
       try {
         if (fresh) await save();
         await act(run);
+        // Hold the worker from reply acquisition through the resumed turn, not while the reply is queued.
+        if (resume && run.step === "implement" && run.answer) await act(run);
         retryAfter.delete(run.id);
       } catch {
         // A transient error must not let this run repeatedly take the only worker or push slot.
@@ -262,7 +294,7 @@ export function createCoordinator(ports: Ports) {
         if (turn) workers.delete(run.id);
         if (push) pushing = false;
       }
-    });
+    }).then(() => { if (turn || run.answer) wakeReplies(); });
   }
 
   return {
@@ -291,7 +323,8 @@ export function createCoordinator(ports: Ports) {
         return true;
       });
     },
-    canReconfigure: () => !polling && !busy.size && ports.runs.every(run => run.step === "done" || run.step === "review"),
+    canReconfigure: () => !polling && !busy.size && !accepting.size && ports.runs.every(run => run.step === "done" || run.step === "review"),
+    wakeReplies,
     async tick() {
       if (stopped()) return;
       let refreshed = false;
@@ -306,14 +339,12 @@ export function createCoordinator(ports: Ports) {
       if (stopped()) { available = false; return; }
       const operations: Promise<void>[] = [];
       for (const run of [...ports.runs].sort((a, b) => a.since - b.since)) {
-        if (busy.has(run.id) || waiting.has(run.step) || coolingDown(run)) continue;
-        if ((needsTurn(run) && workers.size >= workerLimit) || (run.step === "push" && pushing)) continue;
-        operations.push(dispatch(run));
+        if (canDispatch(run)) operations.push(dispatch(run));
       }
       if (refreshed) {
         // Leave unadmitted tasks on the tracker queue. Existing ready and resuming runs go first.
-        const pending = ports.runs.filter(run => !coolingDown(run) && (run.step === "claim" ||
-          (needsTurn(run) && !workers.has(run.id)) || (run.step === "resume" && (run.resumeTo ?? "implement") === "implement"))).length;
+        const pending = ports.runs.filter(run => !coolingDown(run) && !workers.has(run.id) && (run.step === "claim" ||
+          needsTurn(run) || (run.step === "resume" && (run.resumeTo ?? "implement") === "implement"))).length;
         let open = workerLimit - workers.size - pending;
         for (const task of queue) {
           if (open <= 0) break;
@@ -334,17 +365,26 @@ export function createCoordinator(ports: Ports) {
       await save();
       return true;
     },
-    async answer(id: string, answer: string) {
-      const run = findIdle(item => item.sessionId === id && item.step === "blocked" && item.issue === "question");
+    async answer(id: string, path: string | undefined, answer: string, record: (text: string) => void) {
+      const run = ports.runs.find(item => (item.sessionId === id || (path && item.sessionPath === path)) && (awaitingReply(item) || item.answer));
       if (!run || !answer.trim()) return false;
-      return exclusive(run, async () => {
-        await move(run, "resume", { answer });
-        return true;
-      });
-    },
-    async bindBlockedSession(path: string, id: string) {
-      const run = findIdle(item => item.sessionPath === path && item.step === "blocked" && item.sessionId !== id);
-      if (run) await exclusive(run, async () => { run.sessionId = id; await save(); });
+      if (stopped()) throw new Error("Factory is unavailable and could not accept your reply.");
+      if (run.answer || accepting.has(run.id)) throw new Error("A Factory reply is already queued for this question.");
+      let recorded!: () => void;
+      accepting.set(run.id, new Promise(resolve => { recorded = resolve; }));
+      const blocked = run.step === "blocked";
+      try {
+        run.sessionId = id;
+        if (blocked) await move(run, "resume", { answer });
+        else { run.answer = answer; await save(); }
+        record(answer);
+      } catch (error) {
+        run.answer = undefined;
+        if (run.step === "resume" && run.issue === "question") run.step = "blocked";
+        if (!stopped()) await save();
+        throw error;
+      } finally { accepting.delete(run.id); recorded(); }
+      return true;
     },
     board(): Board {
       const task = (run: Run) => ({ id: run.id, ticket: run.ticket, title: run.title });
@@ -352,12 +392,13 @@ export function createCoordinator(ports: Ports) {
         status: available ? "ready" : "unavailable", branch: rules.branch,
         queue: queue.filter(item => !ports.runs.some(run => run.id === item.id)),
         active: ports.runs.filter(run => run.step !== "done").map(run => ({
-          ...task(run), phase: canRetryChecks(run) || run.resumeTo === "check" || run.reason === checkoutChanged ? "Local checks" : run.issue === "merge" ? "Merge" : visiblePhase[run.step] ?? (run.ciUrl ? "CI on main" : run.turn === "merge" ? "Merge" : "Implementing"), since: run.since,
-          ...(run.issue && (run.issue !== "approval" || run.step === "approval") ? { issue: run.issue } : {}), ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+          ...task(run), phase: run.answer ? "Implementing" : canRetryChecks(run) || run.resumeTo === "check" || run.reason === checkoutChanged ? "Local checks" : run.issue === "merge" ? "Merge" : visiblePhase[run.step] ?? (run.ciUrl ? "CI on main" : run.turn === "merge" ? "Merge" : "Implementing"), since: run.since,
+          ...(run.answer && (run.step !== "implement" || run.inTurn) ? { replyQueued: true } : {}),
+          ...(!run.answer && awaitingReply(run) ? { issue: "question" as const } : run.issue && run.issue !== "question" && (run.issue !== "approval" || run.step === "approval") ? { issue: run.issue } : {}), ...(run.sessionId ? { sessionId: run.sessionId } : {}),
           ...(run.step === "implement" && run.returnedFrom ? { returnedFrom: run.returnedFrom } : {}),
           ...(run.sessionPath ? { sessionPath: run.sessionPath } : {}), ...(run.ciUrl ? { ciUrl: run.ciUrl } : {}),
           ...(run.step === "check" && run.pipelineBusySince !== undefined ? { reason: "Waiting for the local pipeline to become available." } :
-            (run.step === "review" || run.step === "resume" || run.step === "merge") && run.reason ? { reason: run.reason.split("\n")[0]?.slice(0, 800) } : {}),
+            !run.answer && (run.step === "review" || run.step === "resume" || run.step === "merge") && run.reason ? { reason: run.reason.split("\n")[0]?.slice(0, 800) } : {}),
           ...(canRetryChecks(run) ? { canRetryChecks: true } : {}),
         })),
         recent: ports.runs.filter(run => run.step === "done").slice(-5).reverse().map(run => ({

@@ -5,7 +5,7 @@ const prompt = operationSchemas["message.send"].params;
 
 it("accepts hidden context only with an ordinary text prompt", () => {
   expect(prompt.parse({ message: " Review this ", hiddenContext: " File anchors " })).toEqual({
-    message: "Review this", hiddenContext: "File anchors",
+    message: " Review this ", hiddenContext: "File anchors",
   });
   for (const message of [" ", " /help", " !pwd"]) {
     expect(prompt.safeParse({ message, hiddenContext: "File anchors" }).success).toBe(false);

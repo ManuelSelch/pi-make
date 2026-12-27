@@ -136,6 +136,7 @@ export class ChatApplicationService {
     private readonly factory: RuntimeAdapterFactory,
     private readonly projectSessions = new ProjectSessionService(),
     private readonly restartService?: RestartService,
+    private readonly interceptInput?: (id: string, input: { sessionPath?: string; isStreaming: boolean; text: string; record(text: string): void }) => Promise<boolean>,
   ) {
     this.sessions = new SessionRegistry((sessionId, event) => this.emit(sessionId, event), sessionId => {
       this.deferredRelocations.delete(sessionId);
@@ -221,21 +222,42 @@ export class ChatApplicationService {
     if (this.sessionMutations.has(sessionId)) throw new SessionBusyError("Wait for the current session change to finish.");
   }
 
-  async prompt(sessionId: string, message: string, images: ImageContent[] = [], hiddenContext?: string): Promise<string> {
+  recordSessionNotice(sessionId: string, text: string): void {
+    this.recordTranscriptMessage(this.sessions.get(sessionId), "custom", text);
+  }
+
+  private recordTranscriptMessage(adapter: RuntimeAdapter, role: "user" | "custom", text: string): void {
+    if (!adapter.recordTranscriptMessage) throw new Error("This session cannot record messages without starting a turn.");
+    adapter.recordTranscriptMessage(role, text);
+  }
+
+  async prompt(sessionId: string, message: string, images: ImageContent[] = [], hiddenContext?: string, host?: "visible" | "hidden"): Promise<string> {
     this.assertMutable(sessionId);
     if (this.sessionMutations.has(sessionId)) throw new SessionBusyError("That session is being archived. Try again when it finishes.");
     if (images.length && /^[!\/]/.test(message.trimStart())) throw new Error("Send attachments separately from shell or slash commands.");
     // Catch the fallback command here to serialize reload with session changes.
-    if (this.isReloadCommand(sessionId, message)) {
+    if (!host && this.isReloadCommand(sessionId, message)) {
       await this.reloadSession(sessionId);
       return sessionId;
     }
     if (this.sessionMutations.has(sessionId)) throw new SessionBusyError("That session is being archived. Try again when it finishes.");
     const adapter = this.sessions.get(sessionId);
-    const path = adapter.snapshot().sessionPath;
+    const { sessionPath: path, isStreaming } = adapter.snapshot();
     this.pendingWork.set(sessionId, (this.pendingWork.get(sessionId) ?? 0) + 1);
     try {
-      if (hiddenContext) await adapter.prompt(message, images, hiddenContext);
+      if (!host && this.interceptInput && !images.length && !hiddenContext && message.trim() && !/^[!/]/.test(message.trimStart())) {
+        try {
+          if (await this.interceptInput(sessionId, { sessionPath: path, isStreaming, text: message,
+            record: text => this.recordTranscriptMessage(adapter, "user", text),
+          })) return sessionId;
+        } catch (error) {
+          this.emit(sessionId, { type: "notification", level: "error", message: error instanceof Error ? error.message : "The reply was rejected." });
+          throw error;
+        }
+      }
+      if (host === "hidden") await adapter.prompt(message, [], undefined, "hidden");
+      else if (!host && isStreaming && !hiddenContext && !/^[!/]/.test(message.trimStart())) await adapter.prompt(message, images, undefined, "steer");
+      else if (hiddenContext) await adapter.prompt(message, images, hiddenContext);
       else await adapter.prompt(message, ...(images.length ? [images] as const : []));
       const nextSessionId = adapter.snapshot().sessionId;
       if (nextSessionId !== sessionId) this.sessions.rekey(sessionId, nextSessionId);

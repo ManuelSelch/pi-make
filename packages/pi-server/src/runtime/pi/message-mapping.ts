@@ -50,7 +50,7 @@ function messageFromEntry(entry: unknown, identity: MessageIdentity): ChatMessag
   if (!entry || typeof entry !== "object") return [];
   const value = entry as Record<string, unknown>;
   if (value.type === "message") return toChatMessages(value.message, identity);
-  const custom = customMessageFromEntry(value);
+  const custom = transcriptMessageFromEntry(value) ?? customMessageFromEntry(value);
   return custom ? [custom] : [];
 }
 
@@ -62,6 +62,19 @@ function timestampFromEntry(value: Record<string, unknown>): { timestamp?: numbe
   if (typeof value.timestamp !== "string") return {};
   const timestamp = Date.parse(value.timestamp);
   return Number.isFinite(timestamp) ? { timestamp } : {};
+}
+
+export const transcriptEntryType = "pi-chat-transcript";
+
+// A non-context Pi entry allows a host to record input during a tool call without
+// interleaving model messages with tool results, or starting an agent turn.
+export function transcriptMessageFromEntry(entry: unknown): ChatMessage | undefined {
+  const value = entry as { type?: string; customType?: string; id?: string; timestamp?: string; data?: { role?: string; text?: string } } | undefined;
+  if (value?.type !== "custom" || value.customType !== transcriptEntryType || !value.id || typeof value.data?.text !== "string") return undefined;
+  const message = { id: `recorded:${value.id}`, text: value.data.text, ...timestampFromEntry(value) };
+  if (value.data.role === "user") return { ...message, role: "user" };
+  if (value.data.role === "custom") return { ...message, role: "custom", customType: "Notice" };
+  return undefined;
 }
 
 export function customMessageFromEntry(entry: unknown): ChatMessage | undefined {

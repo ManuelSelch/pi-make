@@ -15,7 +15,7 @@ import { UiPromptRegistry } from "../../extensions/ui/ui-prompt-registry.js";
 import { StatusRegistry } from "../../extensions/ui/status-registry.js";
 import { WidgetRegistry } from "../../extensions/ui/widget-registry.js";
 import { type SessionStatsView } from "./session-stats.js";
-import { MessageIdentity, mergeEntriesById, toChatMessages } from "./message-mapping.js";
+import { MessageIdentity, mergeEntriesById, toChatMessages, transcriptEntryType, transcriptMessageFromEntry } from "./message-mapping.js";
 import { createSessionEventHandler } from "./event-mapping.js";
 import { projectFooter, projectSnapshot } from "./snapshot.js";
 import { availableModels, offeredModels } from "./models.js";
@@ -62,6 +62,9 @@ export class PiRuntimeAdapter implements RuntimeAdapter {
   private ui!: ExtensionUIContext;
   private readonly widgets = new WidgetRegistry((widgets) => this.emit({ type: "widgets", widgets }));
   private readonly statuses = new StatusRegistry(() => this.emit({ type: "footer", footer: projectFooter(this.runtime.session, this.statuses.list()) }));
+
+  private transcriptManager?: SessionManager;
+  private hasTranscriptRecords = false;
 
   private constructor(
     private readonly runtime: AgentSessionRuntime,
@@ -181,6 +184,19 @@ export class PiRuntimeAdapter implements RuntimeAdapter {
     // Agent state includes finalized messages before branch persistence and
     // already owns custom messages and compaction-aware context reconstruction.
     const messages = mergeEntriesById(this.runtime.session.messages.flatMap((message) => toChatMessages(message, this.identity)));
+    // Host-recorded input is not part of Pi's model context. Anchor it among the
+    // projected messages without changing the order of native tool cards.
+    const manager = this.runtime.session.sessionManager;
+    if (manager !== this.transcriptManager) {
+      this.transcriptManager = manager;
+      this.hasTranscriptRecords = manager.getEntries?.().some(entry => entry.type === "custom" && entry.customType === transcriptEntryType) ?? false;
+    }
+    for (const entry of this.hasTranscriptRecords ? manager.getBranch() : []) {
+      const message = transcriptMessageFromEntry(entry);
+      if (!message) continue;
+      const next = messages.findIndex(item => (item.timestamp ?? 0) > (message.timestamp ?? 0));
+      messages.splice(next < 0 ? messages.length : next, 0, message);
+    }
     const snapshot = projectSnapshot({
       session: this.runtime.session,
       cwd: this.runtime.cwd,
@@ -356,7 +372,18 @@ export class PiRuntimeAdapter implements RuntimeAdapter {
     return image;
   }
 
-  async prompt(message: string, images: ImageContent[] = [], hiddenContext?: string): Promise<void> {
+  recordTranscriptMessage(role: "user" | "custom", text: string): void {
+    if (this.disposed) throw new Error("Session is closed.");
+    const manager = this.runtime.session.sessionManager;
+    const id = manager.appendCustomEntry(transcriptEntryType, { role, text });
+    this.transcriptManager = manager;
+    this.hasTranscriptRecords = true;
+    const message = transcriptMessageFromEntry(manager.getEntry(id));
+    if (!message) throw new Error("Could not record the message in the session.");
+    this.emit({ type: "messageFinal", runId: message.id, message });
+  }
+
+  async prompt(message: string, images: ImageContent[] = [], hiddenContext?: string, mode?: "hidden" | "steer"): Promise<void> {
     if (this.disposed) throw new Error("Session is closed.");
     if (images.length && /^[!\/]/.test(message.trimStart())) throw new ImagePromptError("Attachments cannot be sent with shell or slash commands. Send them as a separate message.");
     if (images.length && !this.runtime.session.model?.input.includes("image")) throw new ImagePromptError("Select a model that supports images before sending attachments.");
@@ -369,8 +396,9 @@ export class PiRuntimeAdapter implements RuntimeAdapter {
     // Pi owns slash-command concurrency: extensions execute immediately and
     // templates/skills become native steering. Keep ordinary input/preflight
     // guards and disallow user bash alongside a live run.
+    if (mode === "steer" && !session.isStreaming) throw new Error("The run ended before the steering message could be delivered. Send it again to start a new turn.");
     if (!slashCommand && (this.abortPending || (this.abortWatchdog && !session.isIdle) || this.compactPending || session.isCompacting || this.bashRunning || session.isBashRunning
-      || (busy && (bash || hiddenContext || !session.isStreaming)))) {
+      || (busy && (bash || hiddenContext || mode === "hidden" || !session.isStreaming)))) {
       throw new Error("Wait for the current run to finish before submitting another command.");
     }
     this.promptPending++; // Count concurrent steering preflights as well as the original run.
@@ -389,11 +417,16 @@ export class PiRuntimeAdapter implements RuntimeAdapter {
         }
         return;
       }
+      if (mode === "hidden") {
+        await session.sendCustomMessage({ customType: "host-instructions", content: message, display: false }, { triggerTurn: true });
+        return;
+      }
       if (await this.handleNativeCommand(message.trim())) return;
       if (hiddenContext) await session.sendCustomMessage({
         customType: "prompt-context", content: hiddenContext, display: false,
       }, { triggerTurn: false });
-      await session.prompt(message, { streamingBehavior: "steer", ...(images.length ? { images } : {}) });
+      if (!slashCommand && (mode === "steer" || session.isStreaming)) await session.steer(message, images.length ? images : undefined);
+      else await session.prompt(slashCommand ? message.trimStart() : message, { streamingBehavior: "steer", ...(images.length ? { images } : {}) });
       if (message.trim().startsWith("/")) await this.refreshModels();
     } catch (error) {
       const message = error instanceof Error ? error.message.trim() || "Command failed." : "Command failed.";

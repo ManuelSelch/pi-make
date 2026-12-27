@@ -20,6 +20,7 @@ function fixture() {
     },
     checkout: async () => "/work", session: async () => ({ sessionId: "session", sessionPath: "/saved" }),
     prompt: async () => { await control.report("session", { kind: "ready" }); },
+    replyNotice: vi.fn(async () => {}),
     integrate: async () => ({ kind: "ready", candidate: { sha: "candidate", base: "base" } }),
     check: checked, inspect, push, ci, describe: () => ({ branch: "main", target: "origin/main", todo: "todo", progress: "doing", review: "review", done: "done", factory: "factory", reviewer: "human", retries: 1, ciTimeoutMs: 1000 }),
   };
@@ -96,13 +97,16 @@ test("queues a reply behind an active turn at a configured limit without interru
   await f.tick(3);
   const active = f.tick();
   await vi.waitFor(() => expect(prompt).toHaveBeenCalledTimes(2));
-  expect(await f.control.answer("1", "Use option B")).toBe(true);
+  const record = vi.fn();
+  expect(await f.control.answer("1", undefined, "Use option B", record)).toBe(true);
+  f.control.wakeReplies();
+  expect(record).toHaveBeenCalledExactlyOnceWith("Use option B");
+  expect(f.control.board().active.find(run => run.id === "1")?.replyQueued).toBe(true);
   await f.tick(2);
   expect(prompt).toHaveBeenCalledTimes(2);
   gate.release();
   await active;
-  await f.tick();
-  expect(prompt).toHaveBeenLastCalledWith("1", expect.stringContaining("Use option B"));
+  await vi.waitFor(() => expect(prompt).toHaveBeenLastCalledWith("1", expect.stringContaining("Use option B"), true));
 });
 
 test("recovers an interrupted turn without replay and isolates an unrelated run failure", async () => {
@@ -350,6 +354,71 @@ test("a failed persisted approval never authorizes a push", async () => {
   expect(f.control.board().status).toBe("unavailable");
 });
 
+test("a question accepts one exact reply while the turn is still running, then resumes the same repair", async () => {
+  const f = fixture();
+  await f.tick();
+  Object.assign(f.runs[0]!, { issue: "ci", returnedFrom: "CI on main", request: "Repair CI", turn: "implement" });
+  const prepare = f.ports.prepareCiRepair = vi.fn(async () => {});
+  const record = vi.fn();
+  const reply = "  Approved.\nKeep this layout.  ";
+  f.ports.prompt = vi.fn(async (id, _message, hidden) => {
+    if (!hidden) {
+      await f.control.report(id, { kind: "question", detail: "Approve this mockup?" });
+      expect(f.control.board().active[0]?.issue).toBe("question");
+      expect(await f.control.answer(id, "/saved", reply, record)).toBe(true);
+      await expect(f.control.answer(id, "/saved", "Another reply", record)).rejects.toThrow("already queued");
+      expect(f.control.board().active[0]).toMatchObject({ replyQueued: true });
+      expect(record).toHaveBeenCalledExactlyOnceWith(reply);
+    } else {
+      expect(f.control.board().active[0]).toMatchObject({ phase: "Implementing", returnedFrom: "CI on main" });
+      expect(f.control.board().active[0]?.replyQueued).toBeUndefined();
+      expect(await f.control.answer(id, "/saved", "Steer the active turn", record)).toBe(false);
+      await f.control.report(id, { kind: "ready" });
+    }
+  });
+  await f.tick();
+  await vi.waitFor(() => expect(f.runs[0]?.step).toBe("merge"));
+  await f.tick(4);
+  expect(prepare).toHaveBeenCalledTimes(1);
+  expect(f.ports.prompt).toHaveBeenNthCalledWith(2, "session", expect.stringContaining(reply), true);
+  expect(f.control.board().active[0]?.issue).toBe("approval");
+  expect(f.push).not.toHaveBeenCalled();
+});
+
+test("a reply during tracker handoff is recorded before the tracker releases the run", async () => {
+  const f = fixture();
+  f.ports.prompt = vi.fn(async (id, _message, hidden) => {
+    await f.control.report(id, hidden ? { kind: "ready" } : { kind: "question", detail: "Question?" });
+  });
+  await f.tick(2);
+  const move = f.ports.tracker.move;
+  let started!: () => void, release!: () => void;
+  const handoffStarted = new Promise<void>(resolve => { started = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  f.ports.tracker.move = async (...args) => { if (args[1] === "review") { started(); await gate; } await move(...args); };
+  const handoff = f.tick();
+  await handoffStarted;
+  const record = vi.fn();
+  expect(await f.control.answer("session", "/saved", "Reply during handoff", record)).toBe(true);
+  expect(record).toHaveBeenCalledExactlyOnceWith("Reply during handoff");
+  expect(f.control.board().active[0]?.replyQueued).toBe(true);
+  expect(f.ports.prompt).toHaveBeenCalledTimes(1);
+  release();
+  await handoff;
+  await vi.waitFor(() => expect(f.ports.prompt).toHaveBeenNthCalledWith(2, "session", expect.stringContaining("Reply during handoff"), true));
+});
+
+test("a queued reply rejected because the task moved is reported to its session", async () => {
+  const f = fixture();
+  f.ports.prompt = async id => { await f.control.report(id, { kind: "question", detail: "Question?" }); };
+  await f.tick(3);
+  expect(await f.control.answer("reopened", "/saved", "Answer", () => {})).toBe(true);
+  f.setStatus("done");
+  await f.tick();
+  expect(f.ports.replyNotice).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "reopened" }), expect.stringContaining("task changed"));
+  expect(f.control.board().active[0]?.replyQueued).toBeUndefined();
+});
+
 test("questions hand off and resume, without exposing question text or approving a push", async () => {
   const f = fixture();
   let asked = false;
@@ -363,7 +432,8 @@ test("questions hand off and resume, without exposing question text or approving
   expect(f.control.board().active[0]?.issue).toBe("question");
   expect(z.json().safeParse(f.control.board()).success).toBe(true);
   expect(JSON.stringify(f.control.board())).not.toContain("Which behavior?");
-  expect(await f.control.answer("session", "Per project")).toBe(true);
+  expect(await f.control.answer("session", "/saved", "Per project", () => {})).toBe(true);
+  expect(f.control.board().active[0]).toMatchObject({ replyQueued: true });
   await f.tick(9);
   expect(f.control.board().active[0]?.issue).toBe("approval");
   expect(f.push).not.toHaveBeenCalled();

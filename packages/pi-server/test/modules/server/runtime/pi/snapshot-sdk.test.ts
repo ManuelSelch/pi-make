@@ -40,6 +40,21 @@ it("uses a single SDK snapshot refresh for real extension custom messages", asyn
   expect(events.filter(event => event.type === "sessionMetadataChanged")).toHaveLength(2);
 });
 
+it("records one exact user reply immediately and restores it without adding it to Pi context", async () => {
+  const manager = SessionManager.inMemory();
+  const { session, adapter } = await setup(manager);
+  const events: RuntimeEvent[] = [];
+  adapter.subscribe(event => events.push(event));
+  const reply = "  Approved!\nKeep this layout.  ";
+  adapter.recordTranscriptMessage("user", reply);
+  expect(session.messages).toEqual([]);
+  const shown = adapter.snapshot().messages;
+  expect(shown).toMatchObject([{ role: "user", text: reply }]);
+  expect(events).toMatchObject([{ type: "messageFinal", message: shown[0] }]);
+  const reopened = await setup(manager);
+  expect(reopened.adapter.snapshot().messages).toEqual(shown);
+});
+
 it("captures actual SDK finalized messages before their branch append", async () => {
   const { session, adapter } = await setup();
   const model = session.modelRuntime.getModel("anthropic", "claude-sonnet-4-6")!;

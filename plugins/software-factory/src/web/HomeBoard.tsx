@@ -53,6 +53,7 @@ function RunLane({ repo, run, openReview, openSession, retryChecks }: Omit<HomeB
   return <article className="sf-home-lane" aria-label={`${repo.repository} ${run.ticket}`}>
     <div className="sf-home-lane-label">
       <RunLabel repository={repo.repository} run={run}/>
+      {run.replyQueued && <Text size="xs" c="dimmed" role="status">Reply queued</Text>}
       {(run.issue === "question" || run.issue === "review") && <Text size="xs" c="dimmed">{run.issue === "question" ? "Question" : run.canRetryChecks ? "Checks blocked" : "Needs review"}</Text>}
       {retryFailed && <Text size="xs" c="orange" role="status">Could not queue local checks.</Text>}
       <Group gap={2} className="sf-home-actions" wrap="nowrap">
@@ -62,9 +63,9 @@ function RunLane({ repo, run, openReview, openSession, retryChecks }: Omit<HomeB
       </Group>
     </div>
     <div className="sf-home-progress" data-return={previous !== undefined}>
-      <ol aria-label={`Run progress: ${run.phase}`} className="sf-home-track">
+      <ol aria-label={`Run progress: ${run.replyQueued ? "Reply queued" : run.phase}`} className="sf-home-track">
         {columns.map((label, index) => {
-          const state = index === current ? needsAttention(run) ? "waiting" : "working" : index === previous ? "returned" : index < current ? "passed" : "pending";
+          const state = index === current ? needsAttention(run) || run.replyQueued ? "waiting" : "working" : index === previous ? "returned" : index < current ? "passed" : "pending";
           return <li key={label} data-state={state} aria-current={index === current ? "step" : undefined}>
             <span className="sf-home-dot" aria-hidden>{state === "passed" ? "✓" : state === "waiting" || state === "returned" ? "!" : ""}</span>
             <span className="sf-home-sr">{index === current ? `${run.phase}${state === "waiting" ? " (waiting)" : ""}` : label}</span>

@@ -177,7 +177,7 @@ function ComposerContent({ onHeightChange, widgetsDocked, submitting, setSubmitt
     const localCommand = ({ "/close": "close-session", "/later": "later-session", "/archive": "archive-session" } as const)[message as "/close" | "/later" | "/archive"];
     const localAction = localCommand && sessionActions.find(action => action.id === localCommand);
     if (localCommand) { if (localAction && !localAction.disabled) localAction.run(); }
-    else chat.prompt(message);
+    else chat.prompt(/^[!/]/.test(message) ? message : input);
     setInput("");
     setActiveCommand(0);
     setMenuDismissed(false);

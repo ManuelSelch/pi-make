@@ -59,6 +59,7 @@ export function FactoryHomeOverview({ snapshot, ...actions }: HomeBoardProps) {
   const entries = snapshot.repositories.filter(repo => repo.board.status === "ready")
     .flatMap(repo => repo.board.active.map(run => ({ repo, run })));
   const waiting = entries.filter(({ run }) => needsAttention(run));
+  const replies = entries.filter(({ run }) => run.replyQueued).length;
   const remaining = waiting.length - maxHandoffs;
   const unavailable = snapshot.repositories.filter(repo => repo.board.status === "unavailable");
   return <>
@@ -66,6 +67,7 @@ export function FactoryHomeOverview({ snapshot, ...actions }: HomeBoardProps) {
       {snapshot.status === "unavailable" && <Text role="status" c="orange" size="sm">Factory could not load its repositories.</Text>}
       {unavailable.map(repo => <Text key={repo.repositoryId} role="status" c="orange" size="sm">{repo.repository} is unavailable.</Text>)}
       {!!entries.length && <StageCounts entries={entries}/>}
+      {replies > 0 && <Text role="status" size="sm" c="dimmed">{replies === 1 ? "Reply queued" : `${replies} replies queued`}</Text>}
       {waiting.length ? <section className="sf-home-handoffs" aria-label="Needs you">
         <h3>Needs you <small>{waiting.length}</small></h3>
         <ul>{waiting.slice(0, maxHandoffs).map(entry => <Handoff key={`${entry.repo.repositoryId}/${entry.run.id}`} {...entry} {...actions}/>)}</ul>

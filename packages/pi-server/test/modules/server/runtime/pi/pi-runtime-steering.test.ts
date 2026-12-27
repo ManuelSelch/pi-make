@@ -14,6 +14,7 @@ function runtime() {
     getSteeringMessages: () => queue,
     extensionRunner: { setUIContext: () => {}, getCommand: () => undefined, getRegisteredCommands: () => [] },
     prompt: vi.fn(async (_text: string, _options?: unknown) => {}),
+    steer: vi.fn(async (_text: string, _images?: unknown) => {}),
     sendCustomMessage: vi.fn(async (_message: unknown, _options?: unknown) => {}),
     subscribe: (callback: typeof handler) => { handler = callback; return () => {}; },
   };
@@ -39,10 +40,8 @@ describe("native image prompts", () => {
     session.isStreaming = true; session.isIdle = false;
     await adapter.prompt("Look here", images);
 
-    expect(session.prompt.mock.calls).toEqual([
-      ["", { streamingBehavior: "steer", images }],
-      ["Look here", { streamingBehavior: "steer", images }],
-    ]);
+    expect(session.prompt).toHaveBeenCalledExactlyOnceWith("", { streamingBehavior: "steer", images });
+    expect(session.steer).toHaveBeenCalledExactlyOnceWith("Look here", images);
   });
 
   it("rejects images with shell/slash commands and text-only models without running them", async () => {
@@ -70,6 +69,15 @@ describe("native image prompts", () => {
 });
 
 describe("hidden prompt context", () => {
+  it("resumes through Pi without a second visible user message", async () => {
+    const { adapter, session } = runtime();
+    await adapter.prompt("Factory instructions and reply", [], undefined, "hidden");
+    expect(session.sendCustomMessage).toHaveBeenCalledExactlyOnceWith({
+      customType: "host-instructions", content: "Factory instructions and reply", display: false,
+    }, { triggerTurn: true });
+    expect(session.prompt).not.toHaveBeenCalled();
+  });
+
   it("appends context without starting a turn before prompting with the visible Markdown", async () => {
     const { adapter, session } = runtime();
     const prompt = "#### Main.ts\n\n> Review this";
@@ -100,16 +108,16 @@ describe("hidden prompt context", () => {
 });
 
 describe("native steering", () => {
-  it("uses Pi's streaming behavior for idle and running prompts", async () => {
+  it("never promotes active steering to a second prompt", async () => {
     const { adapter, session } = runtime();
     await adapter.prompt("Start");
     session.isStreaming = true;
     session.isIdle = false;
     await adapter.prompt("Change direction");
-    expect(session.prompt.mock.calls).toEqual([
-      ["Start", { streamingBehavior: "steer" }],
-      ["Change direction", { streamingBehavior: "steer" }],
-    ]);
+    session.isStreaming = false; session.isIdle = true;
+    await expect(adapter.prompt("Late steering", [], undefined, "steer")).rejects.toThrow("run ended");
+    expect(session.prompt).toHaveBeenCalledExactlyOnceWith("Start", { streamingBehavior: "steer" });
+    expect(session.steer).toHaveBeenCalledExactlyOnceWith("Change direction", undefined);
   });
 
   it("projects native queue updates and reconnect snapshots, including consumption", () => {

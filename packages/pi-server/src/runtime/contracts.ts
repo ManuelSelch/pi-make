@@ -57,7 +57,8 @@ export interface RuntimeAdapter {
    * into a disposed one once that session is closed.
    */
   uiContext(): ExtensionUIContext;
-  prompt(message: string, images?: ImageContent[], hiddenContext?: string): Promise<void>;
+  prompt(message: string, images?: ImageContent[], hiddenContext?: string, mode?: "hidden" | "steer"): Promise<void>;
+  recordTranscriptMessage?(role: "user" | "custom", text: string): void;
   readMessageImage(messageId: string, index: number): ImageContent;
   abort(): Promise<void>;
   respondToPrompt(promptId: string, result: UiPromptResult): void;
