@@ -1,5 +1,23 @@
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "vitest";
-import { canonicalGitHubRemote, selectCiWorkflow } from "../config.js";
+import { canonicalGitHubRemote, homePaths, selectCiWorkflow } from "../config.js";
+
+test("uses the normal worktree root and names it after the primary checkout, not the mapped checkout", async () => {
+  const agentDir = await mkdtemp(join(tmpdir(), "factory-config-"));
+  try {
+    const pipeline = join(agentDir, "extensions", "pipeline", "core");
+    await mkdir(pipeline, { recursive: true });
+    await writeFile(join(pipeline, "pipeline.ts"), "");
+    const { config } = await homePaths(agentDir).runtime({
+      target: { repository: join(agentDir, "repo"), branch: "main", githubRepository: "owner/repo", ciWorkflow: "ci.yml" },
+      scope: { instance: "kaneo", repository: join(agentDir, "linked-checkout"), workspaceId: "workspace", projectId: "project" },
+      account: "factory", reviewerId: "reviewer", statuses: { todo: "todo", progress: "doing", review: "review", done: "done" },
+    });
+    expect(config.worktrees).toBe(join(homedir(), ".worktrees", "repo", "software-factory"));
+  } finally { await rm(agentDir, { recursive: true, force: true }); }
+});
 
 test("identifies one actual push workflow for the default branch without guessing", () => {
   const relevant = { path: ".github/workflows/tests.yml", source: "on:\n  push:\n    branches: [main]\n  pull_request:" };
