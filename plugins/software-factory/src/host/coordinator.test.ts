@@ -37,6 +37,16 @@ function fixture() {
   };
 }
 
+test("checkout uses the saved ticket and title even if the tracker changes them after claim", async () => {
+  const f = fixture();
+  const checkout = vi.spyOn(f.ports, "checkout");
+  await f.tick();
+  f.ports.tracker.queue = async () => [{ id: "id", title: "Renamed", ticket: "NEW-7" }];
+  f.restart();
+  await f.tick();
+  expect(checkout).toHaveBeenCalledWith(expect.objectContaining({ id: "id", title: "Test", ticket: "T-1" }));
+});
+
 test("a busy pipeline stays in local checks across restart and never counts as a repair", async () => {
   const f = fixture();
   f.checked.mockResolvedValueOnce({ kind: "busy" });
@@ -80,7 +90,7 @@ test("retries PIC-33's saved pre-push handoff without another worker turn or pus
   expect(await f.control.retryChecks("id")).toBe(false);
   await f.tick(3);
 
-  expect(f.checked).toHaveBeenLastCalledWith("/work", { sha: "candidate", base: "base" }, "id");
+  expect(f.checked).toHaveBeenLastCalledWith("/work", { sha: "candidate", base: "base" }, expect.objectContaining({ id: "id" }));
   expect(prompt).toHaveBeenCalledTimes(1);
   expect(f.control.board().active[0]).toMatchObject({ phase: "Approval" });
   expect(f.push).not.toHaveBeenCalled();

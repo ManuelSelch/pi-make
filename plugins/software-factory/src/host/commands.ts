@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { basename, join, relative } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { canonicalGitHubRemote, type Config } from "./config.js";
@@ -11,6 +11,7 @@ import type { Run } from "./state.js";
 
 const exec = promisify(execFile);
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
+const slug = (value: string, limit: number) => value.normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^a-z0-9]+/gi, "-").replace(/^-+/, "").slice(0, limit).replace(/-+$/, "");
 const sha = z.string().regex(/^[a-f0-9]{40,64}$/);
 const pipelineResult = z.object({ suite: z.string(), job: z.string().optional(), outcome: z.string(), changedDuringRun: z.boolean().optional(), excerpt: z.string().optional(), logPath: z.string().optional() });
 const ciResult = z.array(z.object({ status: z.string(), conclusion: z.string(), url: z.string().url(), headSha: z.string(), databaseId: z.number().int() }));
@@ -36,7 +37,7 @@ process.stdout.write(JSON.stringify(results));
 
 export function createCommands(config: Config, signal: AbortSignal, verifyTarget?: () => Promise<void>) {
   const remoteRef = `refs/software-factory/${digest(`${config.remote}\0${config.branch}`).slice(0, 20)}`;
-  const branch = (id: string) => `software-factory/${digest(`${config.kaneoProjectId}\0${id}`).slice(0, 20)}`;
+  const taskKey = (id: string) => digest(`${config.kaneoProjectId}\0${id}`);
   const run = async (command: string, args: string[], cwd: string, timeout = 60_000) => (await exec(command, args, {
     cwd, signal, timeout, maxBuffer: 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
   })).stdout.trim();
@@ -68,13 +69,19 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
   async function assertCandidate(path: string, candidate: NonNullable<Run["candidate"]>) {
     if (!await currentCandidate(path, candidate)) throw new Error("Factory candidate changed after it was sealed.");
   }
-  function taskPath(id: string) {
-    return join(config.worktrees, branch(id).slice("software-factory/".length));
+  function taskCheckout(item: Run) {
+    const key = taskKey(item.id);
+    const previous = key.slice(0, 20);
+    // Keep already-recorded checkouts in place; never discover or create one in the old root.
+    if (item.worktree && basename(item.worktree) === previous) return { root: config.previousWorktrees, name: previous };
+    // The coordinator saves the ticket and title at claim time, before any Git operations.
+    const name = [slug(item.ticket, 24) || "task", slug(item.title, 48).toLowerCase(), key.slice(0, 12)].filter(Boolean).join("-");
+    return { root: config.worktrees, name };
   }
-  async function markWorktree(id: string, path: string) {
-    const base = await realpath(config.worktrees);
-    const expected = join(base, branch(id).slice("software-factory/".length));
-    if (await realpath(path) !== expected || await gitCommon(path) !== await gitCommon(config.repository) || await git(path, "branch", "--show-current") !== branch(id))
+  async function markWorktree(item: Run, path: string) {
+    const { root, name } = taskCheckout(item);
+    const expected = join(await realpath(root), name);
+    if (await realpath(path) !== expected || await gitCommon(path) !== await gitCommon(config.repository) || await git(path, "branch", "--show-current") !== `software-factory/${name}`)
       throw new Error("Factory worktree ownership check failed.");
     // The Pi pipeline extension reads this private Git worktree metadata, not a tracked config change.
     const marker = await git(path, "rev-parse", "--path-format=absolute", "--git-path", "pi-pipeline-no-auto");
@@ -85,18 +92,19 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
   }
   const ports: Pick<Ports, "checkout" | "prepareCiRepair" | "integrate" | "check" | "inspect" | "push" | "ci"> = {
     async checkout(item) {
-      const name = branch(item.id);
-      const path = taskPath(item.id);
-      await mkdir(config.worktrees, { recursive: true, mode: 0o700 });
+      const { root, name } = taskCheckout(item);
+      if (item.worktree) return markWorktree(item, item.worktree);
+      await mkdir(root, { recursive: true, mode: 0o700 });
+      const path = join(root, name);
       const found = await lstat(path).catch((error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return undefined;
         throw error;
       });
       if (!found) {
         const main = await fetchBase();
-        await git(config.repository, "worktree", "add", "-b", name, "--", path, main);
+        await git(config.repository, "worktree", "add", "-b", `software-factory/${name}`, "--", path, main);
       }
-      return markWorktree(item.id, path);
+      return markWorktree(item, path);
     },
     async prepareCiRepair(path) {
       if (await git(path, "status", "--porcelain")) throw new Error("Cannot prepare a repair in a dirty checkout.");
@@ -122,8 +130,8 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       await assertCandidate(path, candidate);
       return { kind: "ready", candidate };
     },
-    async check(path, candidate, id) {
-      await markWorktree(id, path);
+    async check(path, candidate, item) {
+      await markWorktree(item, path);
       if (!await currentCandidate(path, candidate)) return { kind: "changed" };
       if (await fetchBase() !== candidate.base) return { kind: "moved" };
       await assertCandidate(path, candidate);
