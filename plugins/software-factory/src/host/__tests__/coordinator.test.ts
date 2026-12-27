@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { z } from "zod";
-import { createCoordinator, type Ports } from "./coordinator.js";
-import type { Run } from "./state.js";
+import { createCoordinator, type Ports } from "../coordinator.js";
+import type { Run } from "../state.js";
 
 function fixture() {
   let status = "todo";

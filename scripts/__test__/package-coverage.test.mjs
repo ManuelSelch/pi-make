@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mergeLifecycleLineHits, workspaceLcov } from '../../scripts/report-package-coverage.mjs';
+import { mergeLifecycleLineHits, validateJointCoverage, workspaceLcov } from '../../scripts/report-package-coverage.mjs';
+
+test('requires source-mapped hits from the compiled worktree command handler', () => {
+  const server = 'SF:packages/pi-server/src/index.ts\nDA:1,1\nend_of_record\n';
+  const command = 'SF:plugins/worktrees/src/host/commands/worktree-commands.ts\nDA:63,2\nend_of_record\n';
+  assert.equal(validateJointCoverage(server + command), server + command);
+  assert.throws(() => validateJointCoverage(server + command.replace('DA:63,2', 'DA:63,0')), /Missing executed worktree command coverage/);
+  assert.throws(() => validateJointCoverage(server + command + command.replace('/src/', '/dist/')), /Unexpected joint coverage path/);
+});
 
 test('keeps SDK and Server coverage distinct from Chat source paths', () => {
   for (const workspace of ['packages/pi-sdk-typescript', 'packages/code-review', 'plugins/file-viewer', 'plugins/file-opening', 'plugins/folder-opening', 'packages/pi-server', 'packages/pi-make']) {

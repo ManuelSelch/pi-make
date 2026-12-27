@@ -7,6 +7,7 @@ import { pluginWorkspaces, workspaceRoot } from './plugin-workspaces.mjs';
 
 const chat = 'packages/pi-make';
 const server = 'packages/pi-server';
+const worktrees = 'plugins/worktrees';
 const root = fileURLToPath(workspaceRoot);
 const lifecycleSources = ['service.mjs', 'worker.mjs'].map(file => `${chat}/src/host/lifecycle/${file}`);
 
@@ -20,14 +21,18 @@ export function workspaceLcov(report, workspace, rootDirectory) {
   });
 }
 
-function run(workspace, script, args = []) {
+function runNpm(args) {
   const npm = process.env.npm_execpath;
   if (!npm) throw new Error('Run coverage through an npm script');
-  execFileSync(process.execPath, [npm, 'run', script, '-w', workspace, '--', ...args], { cwd: root, stdio: 'inherit' });
+  execFileSync(process.execPath, [npm, ...args], { cwd: root, stdio: 'inherit' });
 }
 
-function runVitest(workspace, script = 'test') {
-  run(workspace, script, [
+function run(workspace, script, args = []) {
+  runNpm(['run', script, '-w', workspace, '--', ...args]);
+}
+
+function runVitest(workspace) {
+  run(workspace, 'test', [
     '--coverage', '--coverage.provider=v8', '--coverage.reporter=lcov', '--coverage.reporter=text-summary',
     '--coverage.include=src/**/*.{ts,tsx,js,mjs}', '--coverage.exclude=**/{__test__,__tests__}/**', '--coverage.exclude=**/*.d.ts',
   ]);
@@ -66,6 +71,31 @@ async function collectLifecycleCoverage() {
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
+export function validateJointCoverage(report) {
+  const handler = `${worktrees}/src/host/commands/worktree-commands.ts`;
+  let covered = false;
+  for (const record of report.split('end_of_record')) {
+    const source = record.match(/^SF:(.+)$/m)?.[1];
+    if (!source) continue;
+    if (![server, worktrees].some(workspace => source.startsWith(`${workspace}/src/`)))
+      throw new Error(`Unexpected joint coverage path: ${source}`);
+    covered ||= source === handler && /^DA:\d+,[1-9]\d*(?:,.*)?$/m.test(record);
+  }
+  if (!covered) throw new Error('Missing executed worktree command coverage from the server integration suite');
+  return report;
+}
+
+async function collectServerAndWorktreeCoverage() {
+  const directory = await mkdtemp(join(tmpdir(), 'pi-workspace-coverage-'));
+  try {
+    // Keep the installed-package import used by the integration tests. Only the
+    // coverage build adds source maps so Vitest can merge the same source paths.
+    run(worktrees, 'build', ['--sourceMap', '--inlineSources']);
+    runNpm(['exec', '--', 'vitest', 'run', '--config', 'config/package-coverage.vitest.config.ts', '--coverage', `--coverage.reportsDirectory=${directory}`]);
+    return validateJointCoverage(await readFile(join(directory, 'lcov.info'), 'utf8'));
+  } finally { await rm(directory, { recursive: true, force: true }); }
+}
+
 async function collect(workspaces, output, input = 'coverage', transform = report => report) {
   const reports = [];
   for (const workspace of workspaces) {
@@ -91,12 +121,11 @@ async function coverage(suite) {
       break;
     case 'packages': {
       const plugins = await pluginWorkspaces();
-      const workspaces = ['packages/pi-sdk-typescript', ...plugins.map(plugin => plugin.directory), server, 'packages/code-review'];
-      for (const workspace of workspaces) {
-        runVitest(workspace, workspace === server ? 'test:unit' : 'test');
-        if (workspace === server) run(server, 'test:package');
-      }
-      await collect(workspaces, 'coverage-packages');
+      const workspaces = ['packages/pi-sdk-typescript', ...plugins.map(plugin => plugin.directory).filter(directory => directory !== worktrees), 'packages/code-review'];
+      for (const workspace of workspaces) runVitest(workspace);
+      const joint = await collectServerAndWorktreeCoverage();
+      run(server, 'test:package');
+      await collect(workspaces, 'coverage-packages', 'coverage', report => `${report}\n${joint}`);
       break;
     }
     default:
