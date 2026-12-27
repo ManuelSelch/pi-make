@@ -34,7 +34,7 @@ it("withdraws a move even while its confirmation is open", async () => {
   await driver.shouldStayInPlanningSession();
 });
 
-it("rejects stale agent calls immediately and refreshes the tool list on session reload", async () => {
+it("revokes stale tools and refreshes managed commands and tools on session reload", async () => {
   driver.shouldOfferWorktreeTools(true);
 
   await driver.setWorktreesEnabled(false);
@@ -48,4 +48,35 @@ it("rejects stale agent calls immediately and refreshes the tool list on session
   await driver.setWorktreesEnabled(true);
   await driver.reloadPlanningSession("reload-enabled");
   driver.shouldOfferWorktreeTools(true);
+});
+
+it("carries the conversation into a checkout and back with the managed slash command", async () => {
+  await driver.discussFeature();
+
+  await driver.shouldCarryConversationIntoWorktreeAndBack();
+});
+
+it("removes a single checkout by path without deleting its branch", async () => {
+  await driver.removeWorktree();
+  await driver.shouldKeepWorktree(false, true);
+});
+
+it.each([true, false])("cleans up a merged checkout only after review is confirmed (%s)", async confirmed => {
+  const selector = await driver.openCleanup();
+  const approval = await driver.reviewCleanup(selector);
+  await driver.shouldKeepWorktree(true, true);
+
+  await driver.finishCleanup(approval, confirmed);
+
+  await driver.shouldKeepWorktree(!confirmed, !confirmed);
+});
+
+it("keeps the checkout if the plugin is disabled while cleanup awaits confirmation", async () => {
+  const selector = await driver.openCleanup();
+  const approval = await driver.reviewCleanup(selector);
+
+  await driver.setWorktreesEnabled(false);
+  await driver.finishCleanup(approval, true);
+
+  await driver.shouldKeepWorktree(true, true);
 });

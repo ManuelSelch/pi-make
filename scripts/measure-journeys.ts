@@ -215,7 +215,7 @@ async function browserJourneys(realScale = false) {
         });
         await app.sessions.create({ responses: [] });
         await measure(prefix + "isolated-worktree-command-to-sidebar-driver", async () => {
-          await app!.chat.sendPrompt("/worktree create feature/new-checkout");
+          await app!.chat.sendPrompt("/fixture-worktree create feature/new-checkout");
           await app!.inbox.shouldShowWorktreeSession("command-repository", "feature/new-checkout");
         });
         await measure(prefix + "isolated-worktree-switcher-visible-driver", async () => {

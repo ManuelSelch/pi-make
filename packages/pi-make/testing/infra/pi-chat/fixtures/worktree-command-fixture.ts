@@ -6,7 +6,7 @@ import { SessionManager, type ExtensionFactory } from "@earendil-works/pi-coding
 /** Isolated equivalent of /worktree create's Git + ctx.switchSession boundary.
  * No external extension installation or user session directories are touched. */
 export const worktreeCommandFixture: ExtensionFactory = pi => {
-  pi.registerCommand("worktree", {
+  pi.registerCommand("fixture-worktree", {
     description: "Create an isolated test worktree and switch into it",
     handler: async (args, ctx) => {
       if (args !== "create feature/new-checkout") throw new Error("Unexpected fixture command");
