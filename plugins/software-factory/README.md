@@ -1,7 +1,7 @@
 # Software Factory
 
 - One opt-in Pi Home plugin runs an independent coordinator and one worker per configured repository. Repositories can work in parallel. Each pushes directly to its GitHub default branch after human approval; no PRs.
-- **Home → Factory** shows active task lanes, queue, and recent completions across repositories. Filter by repository or status. A return branch appears only when a task takes it. The transcript-side Factory panel stays scoped to the current repository.
+- **Home → Factory** shows active stage counts and **Needs you** alongside session Activity. Open code review or an agent discussion directly. **Show full workflow** reveals active task lanes, repository and status filters, queue, and recent completions. A return branch appears only when a task takes it. The transcript-side Factory panel stays scoped to the current repository.
 - Assign a Kaneo Todo to the selected factory account. The Factory starts a Pi session in a task worktree, integrates the candidate, runs the approved local Pi pipeline, and pauses for review. A green local run does not publish.
 - **Review changes** shows the checked commit and target. **Approve push** authorizes only that SHA and base. **Request changes** sends feedback back to the same Pi session. A changed candidate or remote base requires fresh checks and approval.
 - A question moves the task to Kaneo **In review** and releases the worker; use the Factory session icon to read and answer it. Question text is not in the board RPC.

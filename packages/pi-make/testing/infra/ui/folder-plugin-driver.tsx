@@ -33,13 +33,19 @@ export class FolderPluginDriver {
     await this.settleTransitions();
   }
 
+  private latestBrowse() {
+    return Socket.current.requests.findLast(request => request.method === "plugin.call" && request.params.contractId === "folder-opening");
+  }
+
   shouldBrowseThroughPlugin(path = "~") {
-    expect(Socket.current.requests.at(-1)).toMatchObject({ method: "plugin.call", params: { contractId: "folder-opening", contractVersion: 1, method: "browse", input: { path, showHidden: false } } });
+    expect(this.latestBrowse()).toMatchObject({ method: "plugin.call", params: { contractId: "folder-opening", contractVersion: 1, method: "browse", input: { path, showHidden: false } } });
     expect(Socket.current.requests.map(request => request.method)).not.toContain("directory.browse");
   }
 
   async showFolder(path = "/server/work") {
-    await act(async () => { Socket.current.reply({ value: { ok: true, listing: { path, breadcrumbs: [{ name: "work", path }], entries: [] } } }); });
+    const request = this.latestBrowse();
+    if (!request) throw new Error("Expected a folder browse request");
+    await act(async () => { Socket.current.reply({ value: { ok: true, listing: { path, breadcrumbs: [{ name: "work", path }], entries: [] } } }, request.requestId); });
   }
 
   startSession() {

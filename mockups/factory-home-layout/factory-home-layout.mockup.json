@@ -1,0 +1,31 @@
+{
+  "label": "Factory Home layout (PIC-34)",
+  "revision": "2",
+  "status": "approved",
+  "approvedVariant": "compact",
+  "variants": [
+    {
+      "value": "compact",
+      "label": "One Home, compact"
+    },
+    {
+      "value": "tabs",
+      "label": "Spaced tabs"
+    },
+    {
+      "value": "sections",
+      "label": "One Home, two sections"
+    }
+  ],
+  "states": [
+    {
+      "value": "populated",
+      "label": "Sessions and runs"
+    },
+    {
+      "value": "empty",
+      "label": "No sessions or runs"
+    }
+  ],
+  "toggles": []
+}

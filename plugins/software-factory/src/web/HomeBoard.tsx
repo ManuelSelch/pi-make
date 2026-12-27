@@ -4,47 +4,52 @@ import { useState } from "react";
 import type { Board, HomeBoard as Snapshot } from "../contract.js";
 import { homeStyles } from "./home-styles.js";
 
-type Repo = Snapshot["repositories"][number];
-type ActiveRun = Board["active"][number];
+export type HomeRepo = Snapshot["repositories"][number];
+export type HomeRun = Board["active"][number];
 const statuses = ["All statuses", "Needs attention", "In progress", "Queued", "Recently done"];
 const columns = ["Implementing", "Merge / checks", "Approval", "Push / CI", "Done"];
-const stage = { Queued: 0, Implementing: 0, Merge: 1, "Local checks": 1, Approval: 2, Push: 3, "CI on main": 3, Done: 4 };
+export const homeStage = { Queued: 0, Implementing: 0, Merge: 1, "Local checks": 1, Approval: 2, Push: 3, "CI on main": 3, Done: 4 };
 const returnLabels = { Merge: "Merge conflict", "Local checks": "Fixing local checks", Approval: "Changes requested", "CI on main": "Fixing CI failure" };
-const attention = (run: ActiveRun) => run.issue === "approval" || run.issue === "question" || run.issue === "review";
+export const needsAttention = (run: HomeRun) => run.issue === "approval" || run.issue === "question" || run.issue === "review";
 const repoFilterDefault = "all";
 
-type Props = {
+export type HomeBoardProps = {
   snapshot: Snapshot;
-  openReview(repo: Repo, run: ActiveRun): void;
-  openSession(run: ActiveRun): void;
-  retryChecks(repo: Repo, run: ActiveRun): Promise<boolean>;
+  openReview(repo: HomeRepo, run: HomeRun): void;
+  openSession(run: HomeRun): void;
+  retryChecks(repo: HomeRepo, run: HomeRun): Promise<boolean>;
 };
 
 function RunLabel({ repository, run }: { repository: string; run: Board["queue"][number] }) {
   return <div className="sf-home-task"><strong>{run.title}</strong><div><IconGitBranch size={13} aria-hidden/> {repository}<code>{run.ticket}</code></div></div>;
 }
 
-function RunBranch({ from }: { from: NonNullable<ActiveRun["returnedFrom"]> }) {
-  const end = 10 + stage[from] * 20;
+function RunBranch({ from }: { from: NonNullable<HomeRun["returnedFrom"]> }) {
+  const end = 10 + homeStage[from] * 20;
   return <div className="sf-home-branch">
     <svg viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden><path d={`M${end} 0 Q${end} 16 ${end - 3} 16 H13 Q10 16 10 3`}/></svg>
     <span style={{ left: `${(10 + end) / 2}%` }}>{returnLabels[from]}</span>
   </div>;
 }
 
-function RunLane({ repo, run, openReview, openSession, retryChecks }: Omit<Props, "snapshot"> & { repo: Repo; run: ActiveRun }) {
+export function useRetryChecks(retryChecks: () => Promise<boolean>) {
   const [retrying, setRetrying] = useState(false);
   const [retryFailed, setRetryFailed] = useState(false);
-  const current = run.returnedFrom ? 0 : stage[run.phase];
-  const previous = run.returnedFrom ? stage[run.returnedFrom] : undefined;
-  const ready = repo.board.status === "ready";
   async function retry() {
     setRetrying(true);
     setRetryFailed(false);
-    try { setRetryFailed(!await retryChecks(repo, run)); }
+    try { setRetryFailed(!await retryChecks()); }
     catch { setRetryFailed(true); }
     finally { setRetrying(false); }
   }
+  return { retry, retrying, retryFailed };
+}
+
+function RunLane({ repo, run, openReview, openSession, retryChecks }: Omit<HomeBoardProps, "snapshot"> & { repo: HomeRepo; run: HomeRun }) {
+  const { retry, retrying, retryFailed } = useRetryChecks(() => retryChecks(repo, run));
+  const current = run.returnedFrom ? 0 : homeStage[run.phase];
+  const previous = run.returnedFrom ? homeStage[run.returnedFrom] : undefined;
+  const ready = repo.board.status === "ready";
   return <article className="sf-home-lane" aria-label={`${repo.repository} ${run.ticket}`}>
     <div className="sf-home-lane-label">
       <RunLabel repository={repo.repository} run={run}/>
@@ -59,7 +64,7 @@ function RunLane({ repo, run, openReview, openSession, retryChecks }: Omit<Props
     <div className="sf-home-progress" data-return={previous !== undefined}>
       <ol aria-label={`Run progress: ${run.phase}`} className="sf-home-track">
         {columns.map((label, index) => {
-          const state = index === current ? attention(run) ? "waiting" : "working" : index === previous ? "returned" : index < current ? "passed" : "pending";
+          const state = index === current ? needsAttention(run) ? "waiting" : "working" : index === previous ? "returned" : index < current ? "passed" : "pending";
           return <li key={label} data-state={state} aria-current={index === current ? "step" : undefined}>
             <span className="sf-home-dot" aria-hidden>{state === "passed" ? "✓" : state === "waiting" || state === "returned" ? "!" : ""}</span>
             <span className="sf-home-sr">{index === current ? `${run.phase}${state === "waiting" ? " (waiting)" : ""}` : label}</span>
@@ -71,14 +76,14 @@ function RunLane({ repo, run, openReview, openSession, retryChecks }: Omit<Props
   </article>;
 }
 
-export function FactoryHomeBoard({ snapshot, ...actions }: Props) {
+export function FactoryHomeBoard({ snapshot, ...actions }: HomeBoardProps) {
   const [selectedRepo, selectRepo] = useState(repoFilterDefault);
   const [status, setStatus] = useState(statuses[0]!);
   const repoFilter = snapshot.repositories.some(repo => selectedRepo === repo.repositoryId) ? selectedRepo : repoFilterDefault;
   const repos = snapshot.repositories.filter(repo => repoFilter === repoFilterDefault || repo.repositoryId === repoFilter);
   const runs = repos.flatMap(repo => repo.board.active.map(run => ({ repo, run })));
-  const visible = [...runs.filter(({ run }) => attention(run) && (status === statuses[0] || status === statuses[1])),
-    ...runs.filter(({ run }) => !attention(run) && (status === statuses[0] || status === statuses[2]))];
+  const visible = [...runs.filter(({ run }) => needsAttention(run) && (status === statuses[0] || status === statuses[1])),
+    ...runs.filter(({ run }) => !needsAttention(run) && (status === statuses[0] || status === statuses[2]))];
   const queued = status === statuses[0] || status === statuses[3] ? repos.flatMap(repo => repo.board.queue.map(run => ({ repo, run }))) : [];
   const recent = status === statuses[0] || status === statuses[4] ? repos.flatMap(repo => repo.board.recent.map(run => ({ repo, run }))).sort((a, b) => b.run.since - a.run.since) : [];
   return <section aria-label="Factory runs">
@@ -93,7 +98,7 @@ export function FactoryHomeBoard({ snapshot, ...actions }: Props) {
       {!visible.length && !queued.length && !recent.length && snapshot.status === "ready" && <Text size="sm" c="dimmed">
         {!repos.length ? "Configure Factory from a session in a mapped repository." : repoFilter !== repoFilterDefault || status !== statuses[0] ? "No runs match these filters." : "No Factory runs yet."}
       </Text>}
-      {!!visible.length && <section className="sf-home-panel sf-home-scroll" aria-label="Active run graph">
+      {!!visible.length && <section className="sf-home-panel sf-home-scroll" aria-label="Active run graph" tabIndex={0}>
         <div className="sf-home-grid">
           <div className="sf-home-head" aria-hidden><strong>Workflow</strong>{columns.map(label => <span key={label}>{label}</span>)}</div>
           {visible.map(({ repo, run }) => <RunLane key={`${repo.repositoryId}/${run.id}`} repo={repo} run={run} {...actions}/>)}

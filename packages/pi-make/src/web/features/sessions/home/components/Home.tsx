@@ -5,10 +5,19 @@ import { IconActivity, IconPlus } from "@tabler/icons-react";
 import styles from "./Home.module.css";
 
 type HomeTab = Extract<PluginUIContribution<ReactNode>, { placement: "home.tab" }>;
+type HomeSection = Extract<PluginUIContribution<ReactNode>, { placement: "home.section" }>;
 const activity = "activity";
-export function Home({ children, commands = [], tabs = [] }: { children?: ReactNode; commands?: readonly PluginCommand[]; tabs?: readonly HomeTab[] }) {
+export function Home({ children, commands = [], tabs = [], sections = [] }: { children?: ReactNode; commands?: readonly PluginCommand[]; tabs?: readonly HomeTab[]; sections?: readonly HomeSection[] }) {
   const [selected, select] = useState(activity);
-  return <section aria-label="Session activity" className={styles.page}>
+  const content = sections.length ? <div className={styles.overview}>
+    <section className={styles.sessions} aria-label="Session activity">
+      <h2 className={styles.sectionHeading}><IconActivity size={16} aria-hidden/> Activity</h2>
+      <div className={styles.activity}>{children}</div>
+      <p className={styles.emptyActivity}>No session activity.</p>
+    </section>
+    {sections.map(({ id, Component }) => <Component key={id}/>)}
+  </div> : <div className={styles.activity}>{children}</div>;
+  return <section aria-label={sections.length ? "Home" : "Session activity"} className={styles.page}>
     <header className={styles.masthead}>
       <img className={styles.logo} src={`${import.meta.env.BASE_URL}pi.svg`} alt="Pi Make" width={58} height={58} />
       <h1>Let’s cook</h1>
@@ -20,8 +29,8 @@ export function Home({ children, commands = [], tabs = [] }: { children?: ReactN
         <Tabs.Tab value={activity} leftSection={<IconActivity size={16}/>}>Activity</Tabs.Tab>
         {tabs.map(({ id, label, Icon }) => <Tabs.Tab key={id} value={id} leftSection={<Icon/>}>{label}</Tabs.Tab>)}
       </Tabs.List>
-      <Tabs.Panel value={activity} keepMounted><div className={styles.activity}>{children}</div></Tabs.Panel>
+      <Tabs.Panel value={activity} pt="md" keepMounted>{content}</Tabs.Panel>
       {tabs.map(({ id, Component }) => <Tabs.Panel key={id} pt="md" value={id}><Component/></Tabs.Panel>)}
-    </Tabs> : <div className={styles.activity}>{children}</div>}
+    </Tabs> : content}
   </section>;
 }
