@@ -63,7 +63,7 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
       let reconfiguring: string | undefined;
       context.onCleanup(() => { for (const current of active.values()) current.stop(); active.clear(); });
 
-      async function start(setup: HomeSetup) {
+      async function start(setup: RepositorySetup) {
         const id = repoId(setup.target.repository);
         const { config, binding } = await paths.runtime(setup);
         const store = await openStore(config.stateFile, binding);
@@ -75,7 +75,7 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
         let verifying = false;
         const loop = createCoordinator({
           ...store, ...commands, tracker, stopped: () => context.signal.aborted || controller.signal.aborted,
-          describe() { return { ...config.statuses, branch: config.branch, target: `${config.remote}/${config.branch}`, factory: config.factoryAssigneeId, reviewer: config.reviewerId, retries: config.repairLimit, ciTimeoutMs: config.ciTimeoutMs }; },
+          describe() { return { ...config.statuses, branch: config.branch, target: `${config.remote}/${config.branch}`, factory: config.factoryAssigneeId, reviewer: config.reviewerId, retries: config.repairLimit, ciTimeoutMs: config.ciTimeoutMs, workerLimit: config.workerLimit }; },
           async session(run) {
             if (!run.worktree) throw new Error("Factory worktree unavailable.");
             let id = run.sessionId;
@@ -136,7 +136,7 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
       }
       function conflicts(target: HomeSetup["target"], scope: HomeSetup["scope"], existing?: HomeSetup) {
         return saved.some(entry => entry !== existing && (entry.scope.repository === scope.repository ||
-          entry.target.githubRepository === target.githubRepository || trackerProjectKey(entry.scope) === trackerProjectKey(scope)
+          entry.target.githubRepository.toLowerCase() === target.githubRepository.toLowerCase() || trackerProjectKey(entry.scope) === trackerProjectKey(scope)
         ));
       }
 
@@ -203,7 +203,7 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
             const target = await discoverTarget(projectPath);
             if (target.repository !== projectPath || conflicts(target, mapped.scope, existing)) return missing("conflict");
             const setup: RepositorySetup = { target, scope: mapped.scope, account, reviewerId: mapped.reviewerId, statuses: mapped.statuses,
-              labels: { project: mapped.project, account: member.name } };
+              workerLimit: existing?.workerLimit, labels: { project: mapped.project, account: member.name } };
             const replacement = await start(setup);
             const registry = existing ? saved.map(entry => entry === existing ? setup : entry) : [...saved, setup];
             try { await paths.save(registry); }

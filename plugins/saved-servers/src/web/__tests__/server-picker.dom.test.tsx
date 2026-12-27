@@ -43,6 +43,44 @@ it("delegates the switch to the shell even when disconnected", async () => {
   expect(select).toHaveBeenCalledWith("wss://linux.example/ws");
 });
 
+it("moves focus through server choices and Add server without switching connections", async () => {
+  saveServers([{ name: "Linux Box", origin }, { name: "Build Box", origin: "https://build.example" }]);
+  const select = start("wss://linux.example/ws");
+  fireEvent.click(screen.getByRole("button", { name: "Switch server…" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Switch server" }));
+  const home = dialog.getByRole("button", { name: "Back to This Mac" });
+  const linux = dialog.getByRole("button", { name: "Linux Box" });
+  const build = dialog.getByRole("button", { name: "Build Box" });
+  const add = dialog.getByRole("button", { name: "Add server…" });
+  expect(document.activeElement).toBe(linux);
+
+  function move(key: "ArrowUp" | "ArrowDown", to: HTMLElement) {
+    fireEvent.keyDown(document.activeElement!, { key });
+    expect(document.activeElement).toBe(to);
+  }
+  move("ArrowDown", build);
+  move("ArrowDown", add);
+  move("ArrowDown", home);
+  move("ArrowUp", add);
+  move("ArrowUp", build);
+  move("ArrowUp", linux);
+  expect(linux.getAttribute("aria-current")).toBe("true");
+  expect(select).not.toHaveBeenCalled();
+});
+
+it("restores a starting point for arrow navigation when returning from Add server", async () => {
+  saveServers([{ name: "Linux Box", origin }]);
+  start();
+  fireEvent.click(screen.getByRole("button", { name: "Switch server…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Add server…" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Back" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Switch server" }));
+  const home = dialog.getByRole("button", { name: "This Mac" });
+  expect(document.activeElement).toBe(home);
+  fireEvent.keyDown(home, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(dialog.getByRole("button", { name: "Linux Box" }));
+});
+
 it("adds a profile and delegates connecting without writing an active selection", async () => {
   const select = start();
   fireEvent.click(screen.getByRole("button", { name: "Switch server…" }));
@@ -73,6 +111,8 @@ it("renames the active profile in place without reconnecting and keeps its origi
 
   fireEvent.click(dialog.getByRole("button", { name: "Rename Linux Box" }));
   const input = dialog.getByRole("textbox", { name: "Server name" });
+  expect(document.activeElement).toBe(input);
+  expect(fireEvent.keyDown(input, { key: "ArrowDown" })).toBe(true);
   expect(document.activeElement).toBe(input);
   fireEvent.change(input, { target: { value: "   " } });
   expect(dialog.getByRole<HTMLButtonElement>("button", { name: "Save name" }).disabled).toBe(true);

@@ -62,10 +62,16 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
     ]);
     if ([remote, push].some(url => canonicalGitHubRemote(url) !== config.githubRepository)) throw new Error("The configured GitHub origin changed.");
   }
-  async function fetchBase() {
-    await verifyRemote();
-    await git(config.repository, "fetch", "--no-tags", "--", config.remote, `+refs/heads/${config.branch}:${remoteRef}`);
-    return sha.parse(await git(config.repository, "rev-parse", remoteRef));
+  let fetching = Promise.resolve();
+  function fetchBase() {
+    // All worktrees share this ref. Read it before another fetch can replace it.
+    const operation = fetching.then(async () => {
+      await verifyRemote();
+      await git(config.repository, "fetch", "--no-tags", "--no-write-fetch-head", "--", config.remote, `+refs/heads/${config.branch}:${remoteRef}`);
+      return sha.parse(await git(config.repository, "rev-parse", remoteRef));
+    });
+    fetching = operation.then(() => undefined, () => undefined);
+    return operation;
   }
   async function ancestor(a: string, b: string, path: string) {
     return git(path, "merge-base", "--is-ancestor", a, b).then(() => true, error => {

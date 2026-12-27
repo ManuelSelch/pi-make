@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { Board, Review } from "../contract.js";
+import { defaultWorkerLimit } from "./config.js";
 import type { Report, Run } from "./state.js";
 
 type Task = Board["queue"][number];
 type Candidate = NonNullable<Run["candidate"]>;
 type Phase = Board["active"][number]["phase"];
-type Rules = { branch: string; target: string; todo: string; progress: string; review: string; done: string; factory: string; reviewer: string; retries: number; ciTimeoutMs: number };
+type Rules = { branch: string; target: string; todo: string; progress: string; review: string; done: string; factory: string; reviewer: string; retries: number; ciTimeoutMs: number; workerLimit?: number };
 export interface Ports {
   runs: Run[];
   save(): Promise<void>;
@@ -41,7 +42,7 @@ const busyWaitMs = 5 * 60_000;
 
 function canRetryChecks(run: Run) {
   // The earlier pre-push handoff (including PIC-33) already stores this exact reason.
-  return run.step === "review" && run.reviewerOwns && !!run.candidate && !!run.worktree && !run.approval &&
+  return run.step === "review" && run.reviewerOwns === true && !!run.candidate && !!run.worktree && !run.approval &&
     (run.reason === checkUnavailable || run.reason === checkBusy);
 }
 
@@ -50,12 +51,27 @@ const kickoff = "Work on the assigned task in this worktree only. Do not push, m
 export function createCoordinator(ports: Ports) {
   let queue: Task[] = [];
   let available = true;
-  let ticking = false;
+  let polling = false;
   let storageFailed = false;
-  const reviewing = new Set<string>();
+  // A registry has exactly one coordinator per GitHub target.
+  let pushing = false;
+  const workers = new Set<Run>();
+  const busy = new Set<Run>();
   const settling = new Set<Run>();
-  let working: { run: Run; cancellation: AbortController } | undefined;
+  const dispatches = new Map<Run, AbortController>();
+  const retryAfter = new WeakMap<Run, number>();
   const rules = ports.describe();
+  const workerLimit = rules.workerLimit ?? defaultWorkerLimit;
+  const coolingDown = (run: Run) => (retryAfter.get(run) ?? 0) > Date.now();
+  const needsTurn = (run: Run) => run.step === "implement" && !run.inTurn;
+  const waiting = new Set<Run["step"]>(["done", "cancelled", "cancelling", "review", "blocked", "approval"]);
+
+  // Reserve synchronously before the first await. Reports are part of an already-reserved turn.
+  async function exclusive<T>(run: Run, operation: () => Promise<T>) {
+    busy.add(run);
+    try { return await operation(); }
+    finally { busy.delete(run); }
+  }
   const stopped = () => storageFailed || ports.stopped?.() === true;
   async function save() {
     try { await ports.save(); }
@@ -226,42 +242,8 @@ export function createCoordinator(ports: Ports) {
       }
     }
   }
-  async function reviewCandidate(id: string, revision?: string): Promise<Review | null> {
-    const run = ports.runs.find(item => runId(item) === id && item.step === "approval");
-    if (stopped() || !run?.candidate || !run.worktree || !run.reviewId || reviewing.has(id) || (revision && revision !== run.reviewId)) return null;
-    const candidate = run.candidate;
-    const expected = run.reviewId;
-    reviewing.add(id);
-    try {
-      const current = await ports.tracker.lookup(run.id);
-      if (stopped() || run.step !== "approval") return null;
-      if (current.status !== rules.review || current.assigneeId !== rules.reviewer) {
-        await move(run, "review", { issue: "review", reason: "The task changed in Kaneo. No push was authorized." });
-        return null;
-      }
-      const patch = await ports.inspect(run.worktree, candidate);
-      if (stopped() || run.step !== "approval" || run.reviewId !== expected) return null;
-      if (patch === null) {
-        await move(run, "resume", { resumeTo: "merge", candidate: undefined, approval: undefined, reviewId: undefined,
-          reason: "The candidate or main changed. The Factory will merge, recheck, and request approval again." });
-        return null;
-      }
-      if (!patch.trim()) return null;
-      return { id, ticket: run.ticket, revision: expected, ...candidate, patch, target: rules.target };
-    } finally { reviewing.delete(id); }
-  }
-  async function decide(id: string, revision: string, feedback?: string) {
-    const review = await reviewCandidate(id, revision);
-    const run = ports.runs.find(item => runId(item) === id && item.step === "approval" && item.reviewId === revision);
-    if (!review || !run || stopped()) return false;
-    const request = feedback ? `The reviewer requested changes before push:\n${feedback}` : undefined;
-    await move(run, "resume", { resumeTo: feedback ? "implement" : "push", request, reason: undefined,
-      approval: feedback ? undefined : { revision, sha: review.sha, base: review.base },
-      ...(feedback ? { candidate: undefined, reviewId: undefined, returnedFrom: "Approval" } : {}) });
-    return true;
-  }
   async function settleCancellation(run: Run) {
-    if (stopped() || run.step !== "cancelling" || working?.run === run || settling.has(run)) return;
+    if (stopped() || run.step !== "cancelling" || busy.has(run) || settling.has(run)) return;
     if (run.confirmPush && [...settling].some(other => other.confirmPush)) return;
     settling.add(run);
     try {
@@ -276,28 +258,84 @@ export function createCoordinator(ports: Ports) {
     } catch { /* save() makes a failed repository store unavailable. */ }
     finally { settling.delete(run); }
   }
-  async function work(run: Run) {
-    const cancellation = new AbortController();
-    working = { run, cancellation };
-    try { await act(run, cancellation.signal); }
-    finally { working = undefined; }
-  }
   const taskRecorded = (task: Task) => ports.runs.some(run => run.id === task.id);
   const canRestart = (run: Run) => run.step === "cancelled" && !run.hidden && !ports.runs.some(other => other !== run && other.id === run.id && !ended(other));
+  const findIdle = (test: (run: Run) => boolean) => stopped() ? undefined : ports.runs.find(run => !busy.has(run) && test(run));
+
+  async function inspectReview(run: Run, revision?: string): Promise<Review | null> {
+    const { id, candidate, worktree, reviewId } = run;
+    if (!candidate || !worktree || !reviewId || (revision && revision !== reviewId)) return null;
+    const current = await ports.tracker.lookup(id);
+    if (stopped() || run.step !== "approval") return null;
+    if (current.status !== rules.review || current.assigneeId !== rules.reviewer) {
+      await move(run, "review", { issue: "review", reason: "The task changed in Kaneo. No push was authorized." });
+      return null;
+    }
+    const patch = await ports.inspect(worktree, candidate);
+    if (stopped() || run.step !== "approval") return null;
+    if (patch === null) {
+      await move(run, "resume", { resumeTo: "merge", candidate: undefined, approval: undefined, reviewId: undefined,
+        reason: "The candidate or main changed. The Factory will merge, recheck, and request approval again." });
+      return null;
+    }
+    return patch.trim() ? { id: runId(run), ticket: run.ticket, revision: reviewId, ...candidate, patch, target: rules.target } : null;
+  }
+
+  function dispatch(run: Run, fresh = false) {
+    const turn = needsTurn(run);
+    const push = run.step === "push";
+    const cancellation = new AbortController();
+    dispatches.set(run, cancellation);
+    if (turn) workers.add(run);
+    if (push) pushing = true;
+    return exclusive(run, async () => {
+      try {
+        if (fresh) await save();
+        await act(run, cancellation.signal);
+        retryAfter.delete(run);
+      } catch {
+        // A transient error must not let this run repeatedly take the only worker or push slot.
+        // Save failures stop the repository instead.
+        if (!stopped() && run.step !== "cancelling") retryAfter.set(run, Date.now() + 30_000);
+      } finally {
+        dispatches.delete(run);
+        if (turn) workers.delete(run);
+        if (push) pushing = false;
+      }
+    }).then(() => settleCancellation(run));
+  }
+
   return {
-    review: reviewCandidate,
-    decide,
+    async review(id: string) {
+      const run = findIdle(item => runId(item) === id && item.step === "approval");
+      return run ? exclusive(run, () => inspectReview(run)) : null;
+    },
+    async decide(id: string, revision: string, feedback?: string) {
+      const run = findIdle(item => runId(item) === id && item.step === "approval");
+      if (!run) return false;
+      return exclusive(run, async () => {
+        const review = await inspectReview(run, revision);
+        if (!review || stopped() || run.step !== "approval") return false;
+        const request = feedback ? `The reviewer requested changes before push:\n${feedback}` : undefined;
+        await move(run, "resume", { resumeTo: feedback ? "implement" : "push", request, reason: undefined,
+          approval: feedback ? undefined : { revision, sha: review.sha, base: review.base },
+          ...(feedback ? { candidate: undefined, reviewId: undefined, returnedFrom: "Approval" } : {}) });
+        return true;
+      });
+    },
     async retryChecks(id: string) {
-      const run = ports.runs.find(item => runId(item) === id);
-      if (stopped() || !run || !canRetryChecks(run)) return false;
-      await move(run, "resume", { resumeTo: "check", pipelineBusySince: undefined, reason: undefined, reviewId: undefined });
-      return true;
+      const run = findIdle(item => runId(item) === id && canRetryChecks(item));
+      if (!run) return false;
+      return exclusive(run, async () => {
+        await move(run, "resume", { resumeTo: "check", pipelineBusySince: undefined, reason: undefined, reviewId: undefined });
+        return true;
+      });
     },
     async cancelRun(id: string) {
       const run = ports.runs.find(item => runId(item) === id);
       if (stopped() || !run || ended(run) || run.step === "cancelling") return false;
       const saved = move(run, "cancelling", { confirmPush: run.step === "push" && run.candidate ? true : undefined });
-      if (working?.run === run) working.cancellation.abort();
+      dispatches.get(run)?.abort();
       await saved;
       if (!run.confirmPush) await settleCancellation(run);
       return true;
@@ -321,51 +359,60 @@ export function createCoordinator(ports: Ports) {
       await save();
       return true;
     },
-    canReconfigure: () => !ticking && !reviewing.size && !settling.size && ports.runs.every(run => ended(run) || run.step === "review"),
+    canReconfigure: () => !polling && !busy.size && !settling.size && ports.runs.every(run => ended(run) || run.step === "review"),
     async tick() {
-      if (ticking || stopped()) return;
-      ticking = true;
-      const pending = Promise.all(ports.runs.map(run => settleCancellation(run)));
-      let dispatched: Run | undefined;
-      try {
-        queue = await ports.tracker.queue(rules.todo, rules.factory);
-        if (stopped()) return;
-        available = true;
-        const current = ports.runs.find(run => !ended(run) && !["cancelling", "review", "blocked", "approval", "resume"].includes(run.step)) ?? ports.runs.find(run => run.step === "resume");
-        if (current) { dispatched = current; await work(current); return; }
-        const next = queue.find(item => !taskRecorded(item));
-        if (next) {
-          const run: Run = { ...next, step: "claim", since: Date.now(), attempts: 0 };
-          ports.runs.push(run);
-          try { await save(); }
-          catch (error) { ports.runs.pop(); throw error; }
-          dispatched = run;
-          if (!ended(run) && run.step !== "cancelling") await work(run);
-        }
-      } catch { if (dispatched?.step !== "cancelling") available = false; }
-      finally {
-        ticking = false;
-        if (dispatched) await settleCancellation(dispatched);
-        await pending;
+      if (stopped()) return;
+      let refreshed = false;
+      if (!polling) {
+        polling = true;
+        try {
+          queue = await ports.tracker.queue(rules.todo, rules.factory);
+          available = refreshed = true;
+        } catch { available = false; }
+        finally { polling = false; }
       }
+      if (stopped()) { available = false; return; }
+      const operations = ports.runs.filter(run => run.step === "cancelling").map(settleCancellation);
+      for (const run of [...ports.runs].sort((a, b) => a.since - b.since)) {
+        if (busy.has(run) || waiting.has(run.step) || coolingDown(run)) continue;
+        if ((needsTurn(run) && workers.size >= workerLimit) || (run.step === "push" && pushing)) continue;
+        operations.push(dispatch(run));
+      }
+      if (refreshed) {
+        // Leave unadmitted tasks on the tracker queue. Existing ready and resuming runs go first.
+        const pending = ports.runs.filter(run => !coolingDown(run) && (run.step === "claim" ||
+          (needsTurn(run) && !workers.has(run)) || (run.step === "resume" && (run.resumeTo ?? "implement") === "implement"))).length;
+        let open = workerLimit - workers.size - pending;
+        for (const task of queue) {
+          if (open <= 0) break;
+          if (taskRecorded(task)) continue;
+          const run: Run = { ...task, step: "claim", since: Date.now(), attempts: 0 };
+          ports.runs.push(run);
+          operations.push(dispatch(run, true));
+          open--;
+        }
+      }
+      await Promise.all(operations);
     },
-    managesTurn(id: string) { return !stopped() && ports.runs.some(run => run.sessionId === id && run.inTurn && run.step === "implement"); },
+    managesTurn(id: string) { return !stopped() && ports.runs.some(run => workers.has(run) && run.sessionId === id && run.inTurn && run.step === "implement"); },
     async report(id: string, report: Report) {
-      const run = ports.runs.find(item => item.sessionId === id && item.inTurn && item.step === "implement");
+      const run = ports.runs.find(item => workers.has(item) && item.sessionId === id && item.inTurn && item.step === "implement");
       if (!run || run.report || stopped()) return false;
       run.report = report;
       await save();
       return true;
     },
     async answer(id: string, answer: string) {
-      const run = ports.runs.find(item => item.sessionId === id && item.step === "blocked" && item.issue === "question");
-      if (!run || !answer.trim() || stopped()) return false;
-      await move(run, "resume", { answer });
-      return true;
+      const run = findIdle(item => item.sessionId === id && item.step === "blocked" && item.issue === "question");
+      if (!run || !answer.trim()) return false;
+      return exclusive(run, async () => {
+        await move(run, "resume", { answer });
+        return true;
+      });
     },
     async bindBlockedSession(path: string, id: string) {
-      const run = ports.runs.find(item => item.sessionPath === path && item.step === "blocked");
-      if (run && run.sessionId !== id && !stopped()) { run.sessionId = id; await save(); }
+      const run = findIdle(item => item.sessionPath === path && item.step === "blocked" && item.sessionId !== id);
+      if (run) await exclusive(run, async () => { run.sessionId = id; await save(); });
     },
     board(): Board {
       const task = (run: Run) => ({ id: runId(run), ticket: run.ticket, title: run.title });
