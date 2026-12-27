@@ -21,6 +21,7 @@ export interface GitResult {
 
 /** How long a short, interactive git call may run before it is killed. */
 const QUICK_TIMEOUT = 30_000;
+const SYSTEM_GIT = "/usr/bin/git";
 /**
  * How long a long checkout/merge may run before it is killed. `worktree add`
  * on a huge repo (or Windows with Defender scanning every file) routinely
@@ -38,7 +39,7 @@ const LONG_TIMEOUT = 600_000;
  */
 export function git(cwd: string, args: string[], opts: { timeout?: number } = {}): GitResult {
   try {
-    const output = execFileSync("git", args, {
+    const output = execFileSync(SYSTEM_GIT, args, {
       cwd,
       encoding: "utf8",
       timeout: opts.timeout ?? QUICK_TIMEOUT,
@@ -74,7 +75,7 @@ export function gitLong(cwd: string, args: string[], opts: LongOpts = {}): Promi
   if (opts.signal?.aborted) return Promise.resolve({ ok: false, output: "Git operation cancelled.", aborted: true });
   return new Promise((resolve) => {
     execFile(
-      "git",
+      SYSTEM_GIT,
       args,
       {
         cwd,

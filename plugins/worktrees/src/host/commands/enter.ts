@@ -1,3 +1,5 @@
+import { normalizePath } from "./parse.js";
+
 /**
  * Entering a worktree without losing the conversation.
  *
@@ -97,11 +99,6 @@ export interface ParentSession {
   onDisk: boolean;
 }
 
-function samePath(a: string, b: string): boolean {
-  return a.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase() ===
-    b.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
-}
-
 /**
  * Decide how entering should happen before anything is switched. A persisted
  * session is forked; an empty or unwritten session is replaced with a new
@@ -118,7 +115,7 @@ export function planEnter(
       message: "No worktree matches that. /worktree shows them; /worktree create <branch> makes one.",
     };
   }
-  if (samePath(cwd, target.path)) {
+  if (normalizePath(cwd) === normalizePath(target.path)) {
     return { kind: "already-here", message: "This session is already rooted in that worktree." };
   }
   return {

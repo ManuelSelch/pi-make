@@ -102,7 +102,10 @@ export interface RemovalRisk {
 
 /** Compare paths the way the local filesystem does (Windows-insensitive). */
 export function normalizePath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase();
+  const slashes = path.replaceAll("\\", "/");
+  let end = slashes.length;
+  while (end > 0 && slashes[end - 1] === "/") end--;
+  return slashes.slice(0, end).toLowerCase();
 }
 
 /**
