@@ -2,8 +2,9 @@ import { Text } from "@mantine/core";
 import { IconRobot } from "@tabler/icons-react";
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { definePlugin, type PluginUI, type PluginUIHost, type PluginUIProviderProps } from "@manuelselch/pi-sdk/plugins";
-import { factoryContract, type Board } from "../contract.js";
+import { factoryContract, type Board, type HomeBoard } from "../contract.js";
 import { FactoryBoard } from "./Board.js";
+import { FactoryHomeBoard } from "./HomeBoard.js";
 import { Approval } from "./Approval.js";
 import { FactorySettings } from "./Settings.js";
 import { boardStyles } from "./styles.js";
@@ -15,6 +16,45 @@ function Provider({ host, children }: PluginUIProviderProps<ReactNode>) {
 function FactoryPanel() {
   const host = useContext(Host);
   return host && <ConnectedPanel host={host}/>;
+}
+function FactoryHome() {
+  const host = useContext(Host);
+  return host && <ConnectedHome host={host}/>;
+}
+function openRunSession(host: PluginUIHost, run: Board["active"][number]) {
+  if (run.sessionId && host.sessions.some(session => session.sessionId === run.sessionId)) { host.focusSession(run.sessionId); host.focusComposer(); }
+  else if (run.sessionPath) host.openSavedSession?.(run.sessionPath);
+}
+function ConnectedHome({ host }: { host: PluginUIHost }) {
+  const [snapshot, setSnapshot] = useState<HomeBoard>();
+  const [review, setReview] = useState<{ id: string; repository: string; repositoryId: string }>();
+  const [refreshKey, refreshBoard] = useState(0);
+  const refresh = useCallback(() => refreshBoard(key => key + 1), []);
+  const { request, connected } = host;
+  useEffect(() => {
+    if (!connected) return;
+    let stale = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function poll() {
+      try {
+        const value = await request(client => client.plugin(factoryContract)["home-board"]({}));
+        if (!stale) setSnapshot(value);
+      } catch {
+        if (!stale) setSnapshot({ status: "unavailable", repositories: [] });
+      } finally { if (!stale) timer = setTimeout(() => { void poll(); }, 2_500); }
+    }
+    void poll();
+    return () => { stale = true; clearTimeout(timer); };
+  }, [connected, request, refreshKey]);
+  if (!connected || !snapshot) return <Text role="status" size="sm" c="dimmed">{connected ? "Loading factory…" : "Factory server disconnected."}</Text>;
+  return <>
+    <FactoryHomeBoard snapshot={snapshot} openSession={run => openRunSession(host, run)} openReview={(repo, run) => setReview({ id: run.id, repositoryId: repo.repositoryId, repository: repo.repository })} retryChecks={async (repo, run) => {
+      try { return await request(client => client.plugin(factoryContract)["retry-checks"]({ repositoryId: repo.repositoryId, id: run.id })); }
+      finally { refresh(); }
+    }}/>
+    {review && <Approval key={`${review.repositoryId}/${review.id}`} host={host} scope={{ repositoryId: review.repositoryId }} repository={review.repository}
+      id={review.id} close={() => setReview(undefined)} refresh={refresh}/>}
+  </>;
 }
 function Settings({ onClose }: { onClose(): void }) {
   const host = useContext(Host);
@@ -49,19 +89,17 @@ function ConnectedPanel({ host }: { host: PluginUIHost }) {
     if (!sessionId) return false;
     try { return await request(client => client.plugin(factoryContract)["retry-checks"]({ sessionId, id })); }
     finally { refresh(); }
-  }} openReview={id => { if (sessionId) setReview({ id, sessionId }); }} openSession={run => {
-    if (run.sessionId && host.sessions.some(session => session.sessionId === run.sessionId)) { host.focusSession(run.sessionId); host.focusComposer(); }
-    else if (run.sessionPath) host.openSavedSession?.(run.sessionPath);
-  }}/>
+  }} openReview={id => { if (sessionId) setReview({ id, sessionId }); }} openSession={run => openRunSession(host, run)}/>
   {review && review.sessionId === sessionId && <Approval key={`${review.sessionId}/${review.id}`} host={host}
-    sessionId={review.sessionId} id={review.id} close={() => setReview(undefined)} refresh={refresh}/>}</>;
+    scope={{ sessionId: review.sessionId }} id={review.id} close={() => setReview(undefined)} refresh={refresh}/>}</>;
 }
 
 const web = {
   Provider,
   Settings,
   contributions: [{ id: "software-factory.board", label: "Factory", placement: "side-panel", Icon: () => <IconRobot size={16}/>,
-    available: context => context.view === "transcript", Component: FactoryPanel }],
+    available: context => context.view === "transcript", Component: FactoryPanel },
+    { id: "software-factory.home", label: "Factory", placement: "home.tab", Icon: () => <IconRobot size={16}/>, Component: FactoryHome }],
 } satisfies PluginUI<ReactNode>;
 export const factoryPlugin = definePlugin({ id: "software-factory", provides: [factoryContract], web: () => web });
 export { factoryContract };

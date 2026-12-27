@@ -2,7 +2,7 @@ import { Alert, Button, Group, Loader, Modal, Paper, Stack, Text, Textarea } fro
 import { IconCheck } from "@tabler/icons-react";
 import { useEffect, useState } from "react";
 import type { PluginUIHost } from "@manuelselch/pi-sdk/plugins";
-import { factoryContract, type Review } from "../contract.js";
+import { factoryContract, type Review, type RunScope } from "../contract.js";
 
 function Patch({ patch }: { patch: string }) {
   return <Paper p="xs" withBorder aria-label="Candidate diff">
@@ -14,7 +14,9 @@ function Patch({ patch }: { patch: string }) {
   </Paper>;
 }
 
-export function Approval({ host, sessionId, id, close, refresh }: { host: PluginUIHost; sessionId: string; id: string; close(): void; refresh(): void }) {
+export function Approval({ host, scope, repository, id, close, refresh }: { host: PluginUIHost; scope: RunScope; repository?: string; id: string; close(): void; refresh(): void }) {
+  const sessionId = "sessionId" in scope ? scope.sessionId : undefined;
+  const repositoryId = "repositoryId" in scope ? scope.repositoryId : undefined;
   const [review, setReview] = useState<Review | null>();
   const [requestChanges, setRequestChanges] = useState(false);
   const [feedback, setFeedback] = useState("");
@@ -22,11 +24,12 @@ export function Approval({ host, sessionId, id, close, refresh }: { host: Plugin
   const { request } = host;
   useEffect(() => {
     let current = true;
-    void request(client => client.plugin(factoryContract).review({ sessionId, id })).then(value => {
+    const target = repositoryId !== undefined ? { repositoryId } : { sessionId: sessionId! };
+    void request(client => client.plugin(factoryContract).review({ ...target, id })).then(value => {
       if (current) { setReview(value); if (!value) refresh(); }
     }, () => { if (current) setReview(null); });
     return () => { current = false; };
-  }, [sessionId, id, request, refresh]);
+  }, [repositoryId, sessionId, id, request, refresh]);
 
   async function submit(approve: boolean) {
     if (busy || !review || (!approve && !feedback.trim())) return;
@@ -34,7 +37,7 @@ export function Approval({ host, sessionId, id, close, refresh }: { host: Plugin
     try {
       const accepted = await request(client => {
         const rpc = client.plugin(factoryContract);
-        const input = { sessionId, id, revision: review.revision };
+        const input = { ...scope, id, revision: review.revision };
         return approve ? rpc.approve(input) : rpc["request-changes"]({ ...input, feedback });
       });
       if (accepted) close();
@@ -48,7 +51,9 @@ export function Approval({ host, sessionId, id, close, refresh }: { host: Plugin
       <Alert color="orange" title="Candidate no longer available">No push was approved here. Check the Factory board for the current candidate.</Alert> :
       <Stack gap="sm">
         <Group gap="xs" wrap="wrap" aria-label="Candidate and target">
-          <Text size="xs" c="dimmed">{review.ticket}</Text><Text size="xs" ff="monospace" title={review.sha}>{review.sha.slice(0, 10)} → {review.target}</Text>
+          <Text size="xs" c="dimmed">{review.ticket}</Text>{repository && <Text size="xs">{repository}</Text>}
+          <Text size="xs" ff="monospace" title={review.sha}>{review.sha.slice(0, 10)} → {review.target}</Text>
+          <Text size="xs" ff="monospace" title={review.base}>Base {review.base.slice(0, 10)}</Text>
           <Group gap={4} c="teal"><IconCheck size={14}/><Text size="xs">Local checks passed</Text></Group>
         </Group>
         <Patch patch={review.patch}/>

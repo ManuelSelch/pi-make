@@ -16,6 +16,19 @@ it.each([false, true])("shows the Home masthead with and without activity (%s)",
   expect(screen.queryByRole("button", { name: "New session" })).toBeNull();
 });
 
+it("opens a contributed Home tab without replacing Activity", () => {
+  render(<MantineProvider><Home tabs={[{ id: "factory.home", placement: "home.tab", label: "Factory", Icon: () => null, Component: () => <p>Factory runs</p> }]}>
+    <p>Session activity</p>
+  </Home></MantineProvider>);
+
+  expect(screen.getByRole("tab", { name: "Activity", selected: true })).toBeDefined();
+  expect(screen.queryByText("Factory runs")).toBeNull();
+  fireEvent.click(screen.getByRole("tab", { name: "Factory" }));
+  expect(screen.getByRole("tabpanel", { name: "Factory" }).textContent).toBe("Factory runs");
+  fireEvent.click(screen.getByRole("tab", { name: "Activity" }));
+  expect(screen.getByRole("tabpanel", { name: "Activity" }).textContent).toBe("Session activity");
+});
+
 it("retains plugin Home commands without a generic session action", () => {
   const run = vi.fn();
   render(<MantineProvider><Home commands={[{

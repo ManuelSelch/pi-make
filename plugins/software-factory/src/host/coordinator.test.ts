@@ -162,11 +162,18 @@ test("feedback reopens the existing session and requires another approval", asyn
   const f = fixture();
   await f.tick(8);
   const review = await f.control.review("id");
-  const prompt = vi.fn(f.ports.prompt);
+  const runDuringFeedback = vi.fn();
+  const original = f.ports.prompt;
+  const prompt = vi.fn(async (id: string, message: string) => {
+    runDuringFeedback(f.control.board().active[0]);
+    await original(id, message);
+  });
   f.ports.prompt = prompt;
   expect(await f.control.decide("id", review!.revision, "Check project boundaries.")).toBe(true);
   await f.tick(8);
   expect(prompt).toHaveBeenCalledWith("session", expect.stringContaining("Check project boundaries."));
+  expect(runDuringFeedback).toHaveBeenCalledWith(expect.objectContaining({ phase: "Implementing", returnedFrom: "Approval" }));
+  expect(f.control.board().active[0]?.returnedFrom).toBeUndefined();
   expect(f.checked).toHaveBeenCalledTimes(2);
   expect(f.push).not.toHaveBeenCalled();
 });

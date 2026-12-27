@@ -30,7 +30,7 @@ export async function loadPluginUIs(plugins: readonly Plugin<ReactNode>[]): Prom
 }
 
 const KNOWN_PLACEMENTS = new Set<string>([
-  "settings.feature-toggles", "settings.agent-access", "side-panel", "session.header-context", "session.header-actions",
+  "settings.feature-toggles", "settings.agent-access", "side-panel", "home.tab", "session.header-context", "session.header-actions",
 ]);
 
 function validatePluginUIs(plugins: readonly LoadedPluginUI[]): void {
@@ -50,6 +50,8 @@ function validatePluginUIs(plugins: readonly LoadedPluginUI[]): void {
         if (contribution.tabOnly && (contribution.pinned || typeof contribution.useTabs !== "function"))
           throw new Error(`Tab-only contribution ${contribution.id} needs useTabs and cannot be pinned.`);
       }
+      if (contribution.placement === "home.tab" && (!contribution.label?.trim() || typeof contribution.Icon !== "function"))
+        throw new Error(`Home tab contribution ${contribution.id} needs a label and icon.`);
       if (contribution.placement === "session.header-actions" && !contribution.label?.trim())
         throw new Error(`Header-action contribution ${contribution.id} needs a label.`);
     }

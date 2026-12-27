@@ -7,7 +7,8 @@ import { factoryContract, type Selection } from "../contract.js";
 const messages = {
   "needs-mapping": "Map this repository to a Kaneo project in Tasks first.",
   "unavailable": "Could not verify the Home setup. Check Kaneo, the GitHub origin and its push workflow, and the installed Pi pipeline.",
-  "in-use": "Factory is already configured for another repository or has work awaiting review.",
+  "in-use": "Factory setup is busy or this repository still has work in progress.",
+  "conflict": "Use a distinct GitHub repository and Kaneo project for each Factory repository.",
 };
 
 export function FactorySettings({ host, sessionId, close }: { host: PluginUIHost; sessionId: string; close(): void }) {

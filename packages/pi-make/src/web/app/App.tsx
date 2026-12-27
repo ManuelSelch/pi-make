@@ -24,7 +24,7 @@ import { GlobalKeyboardController } from "./keyboard/GlobalKeyboardController.js
 import { InboxNoticeContainer } from "../features/sessions/inbox/components/InboxNoticeContainer.js";
 import { PluginFileActionsProvider } from "./plugins/PluginFileActionsProvider.js";
 import { WorkspaceNavigationProvider } from "./overlays/WorkspaceNavigationContext.js";
-import { usePluginCommands } from "./plugins/PluginProvider.js";
+import { usePluginCommands, usePluginHomeTabs } from "./plugins/PluginProvider.js";
 import { RegisteredPlugins } from "./plugins/RegisteredPlugins.js";
 import { workspaceLayout } from "./utils/workspace-layout.js";
 import { SidePanelProvider, PluginSidePanel, useSidePanel } from "./plugins/SidePanelProvider.js";
@@ -68,6 +68,7 @@ function AppContent() {
   const [footerHeight, setFooterHeight] = useState(170);
   const home = atHome(app);
   const homeCommands = usePluginCommands("home");
+  const homeTabs = usePluginHomeTabs();
   const { width } = useViewportSize();
   const panel = useSidePanel();
   const layout = workspaceLayout(width, overlays.state.projects, panel.opened, panel.expanded, panel.keepChat);
@@ -97,7 +98,7 @@ function AppContent() {
       <AppShell.Main inert={layout.panelStacked || undefined} style={layout.panelStacked ? {visibility:"hidden"} : undefined} ml={workspaceLeft} w={`calc(100% - ${workspaceLeft} - ${panelWidth}px)`} pb={home ? 0 : footerHeight + FOOTER_GAP} h={home ? `calc(100dvh - ${headerHeight}px)` : undefined}>
         <InboxNoticeContainer />
         {home ? (
-          <Home commands={homeCommands}>
+          <Home commands={homeCommands} tabs={homeTabs}>
             <InboxPageContainer />
           </Home>
         ) : (

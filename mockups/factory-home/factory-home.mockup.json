@@ -1,0 +1,31 @@
+{
+  "label": "Factory on Home",
+  "revision": "4",
+  "status": "approved",
+  "approvedVariant": "home-tab",
+  "variants": [
+    {
+      "value": "home-tab",
+      "label": "Workflow graph"
+    },
+    {
+      "value": "cards",
+      "label": "Cards"
+    }
+  ],
+  "states": [
+    {
+      "value": "populated",
+      "label": "Multiple repositories"
+    },
+    {
+      "value": "idle",
+      "label": "Enabled, no runs"
+    },
+    {
+      "value": "unavailable",
+      "label": "One repository unavailable"
+    }
+  ],
+  "toggles": []
+}

@@ -1,0 +1,83 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { HostPluginContext, RemoteContractImplementation } from "@manuelselch/pi-sdk/plugins";
+import { expect, test, vi } from "vitest";
+import { factoryContract } from "../../contract.js";
+import { homePaths, repositoryId, type HomeSetup } from "../config.js";
+import { createFactoryPlugin } from "../index.js";
+import { openStore } from "../state.js";
+
+vi.mock("../commands.js", () => ({
+  createCommands: ({ repository }: { repository: string }) => ({
+    inRepository: (path: string) => Promise.resolve(path === repository),
+    inspect: () => Promise.resolve("+ reviewed patch"),
+  }),
+}));
+
+test("Home isolates same-ID runs and retains other repositories when a binding is unavailable", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "factory-home-"));
+  let cleanup: (() => void) | undefined;
+  try {
+    const pipeline = join(directory, "extensions", "pipeline", "core");
+    await mkdir(pipeline, { recursive: true });
+    await writeFile(join(pipeline, "pipeline.ts"), "");
+    const paths = homePaths(directory);
+    const id = "same-task-id";
+    async function seed(name: string, marker: string) {
+      const repository = join(directory, name);
+      const setup: HomeSetup = {
+        target: { repository, githubRepository: `example/${name}`, branch: "main", ciWorkflow: "ci.yml" },
+        scope: { repository, instance: "kaneo", workspaceId: "workspace", projectId: name },
+        account: "worker", reviewerId: "reviewer", statuses: { todo: "todo", progress: "progress", review: "review", done: "done" },
+      };
+      const { config, binding } = await paths.runtime(setup);
+      const store = await openStore(config.stateFile, binding);
+      const revision = randomUUID();
+      store.runs.push({ id, title: name, ticket: `${name}-1`, since: 0, attempts: 0, step: "approval", issue: "approval", reviewId: revision,
+        worktree: join(directory, `work-${name}`), reviewerOwns: true, candidate: { sha: marker.repeat(40), base: "a".repeat(40) } });
+      await store.save();
+      return { setup, revision, repositoryId: repositoryId(setup) };
+    }
+    const alpha = await seed("alpha", "b");
+    const beta = await seed("beta", "c");
+    const gamma = await seed("gamma", "d");
+    const repos = [alpha, beta, gamma];
+    await paths.save(repos.map(entry => entry.setup));
+    const service = createFactoryPlugin({
+      getSession: () => Promise.resolve({ projectPath: alpha.setup.target.repository, status: "idle" }),
+      createSession: vi.fn(), openSavedSession: vi.fn(), runSessionTurn: vi.fn(),
+    }, directory);
+    const host = await service.plugin.host!();
+    let rpc!: RemoteContractImplementation<typeof factoryContract>;
+    vi.useFakeTimers();
+    await host.setup({
+      signal: new AbortController().signal,
+      provide: (_contract: unknown, methods: typeof rpc) => { rpc = methods; },
+      consume: () => ({
+        setup: ({ projectPath }: { projectPath: string }) => {
+          const entry = [alpha, beta].find(repo => repo.setup.target.repository === projectPath);
+          return Promise.resolve(entry ? { ...entry.setup, accounts: [{ id: "worker" }] } : null);
+        },
+        queue: () => Promise.resolve([]), lookup: () => Promise.resolve({ status: "review", assigneeId: "reviewer" }),
+      }),
+      onCleanup: (callback: () => void) => { cleanup = callback; },
+    } as unknown as HostPluginContext);
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    const home = await rpc["home-board"]({});
+    expect(home.repositories.map(repo => [repo.repository, repo.board.status])).toEqual([["example/alpha", "ready"], ["example/beta", "ready"], ["example/gamma", "unavailable"]]);
+    expect((await rpc.board({ sessionId: "session" })).active[0]?.title).toBe("alpha");
+    expect(await rpc.review({ id, repositoryId: alpha.repositoryId })).toMatchObject({ sha: "b".repeat(40) });
+    expect(await rpc.review({ id, repositoryId: beta.repositoryId })).toMatchObject({ sha: "c".repeat(40) });
+    expect(await rpc.review({ id, repositoryId: gamma.repositoryId })).toBeNull();
+    expect(await rpc.approve({ id, repositoryId: alpha.repositoryId, revision: beta.revision })).toBe(false);
+    expect(await rpc.approve({ id, repositoryId: alpha.repositoryId, revision: alpha.revision })).toBe(true);
+    expect((await rpc["home-board"]({})).repositories[1]?.board.active[0]?.issue).toBe("approval");
+  } finally {
+    cleanup?.();
+    vi.useRealTimers();
+    await rm(directory, { recursive: true, force: true });
+  }
+});

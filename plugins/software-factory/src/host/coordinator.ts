@@ -69,7 +69,8 @@ export function createCoordinator(ports: Ports) {
   }
   async function repair(run: Run, issue: "merge" | "local" | "ci", request: string) {
     if (run.attempts >= rules.retries) return handoff(run, `Repair limit reached. ${request}`);
-    await move(run, "implement", { issue, request, attempts: run.attempts + 1, turn: issue === "merge" ? "merge" : "implement", report: undefined, candidate: undefined, reviewId: undefined, approval: undefined });
+    const returnedFrom = issue === "merge" ? "Merge" : issue === "local" ? "Local checks" : "CI on main";
+    await move(run, "implement", { issue, returnedFrom, request, attempts: run.attempts + 1, turn: issue === "merge" ? "merge" : "implement", report: undefined, candidate: undefined, reviewId: undefined, approval: undefined });
   }
   async function act(run: Run) {
     if (stopped()) return;
@@ -154,7 +155,7 @@ export function createCoordinator(ports: Ports) {
         if (stopped()) return;
         if (result.kind === "changed") return handoff(run, checkoutChanged);
         if (result.kind === "conflict") return repair(run, "merge", "Resolve the existing merge conflicts in the factory worktree and finish the merge without discarding main's changes. Then report ready for fresh checks.");
-        return move(run, "check", { candidate: result.candidate, issue: undefined, turn: undefined });
+        return move(run, "check", { candidate: result.candidate, issue: undefined, turn: undefined, returnedFrom: undefined });
       }
       case "check": {
         if (!run.worktree || !run.candidate) return handoff(run, "The integrated candidate is missing.");
@@ -237,7 +238,7 @@ export function createCoordinator(ports: Ports) {
     const request = feedback ? `The reviewer requested changes before push:\n${feedback}` : undefined;
     await move(run, "resume", { resumeTo: feedback ? "implement" : "push", request, reason: undefined,
       approval: feedback ? undefined : { revision, sha: review.sha, base: review.base },
-      ...(feedback ? { candidate: undefined, reviewId: undefined } : {}) });
+      ...(feedback ? { candidate: undefined, reviewId: undefined, returnedFrom: "Approval" } : {}) });
     return true;
   }
   return {
@@ -296,6 +297,7 @@ export function createCoordinator(ports: Ports) {
         active: ports.runs.filter(run => run.step !== "done").map(run => ({
           ...task(run), phase: canRetryChecks(run) || run.resumeTo === "check" || run.reason === checkoutChanged ? "Local checks" : run.issue === "merge" ? "Merge" : visiblePhase[run.step] ?? (run.ciUrl ? "CI on main" : run.turn === "merge" ? "Merge" : "Implementing"), since: run.since,
           ...(run.issue && (run.issue !== "approval" || run.step === "approval") ? { issue: run.issue } : {}), ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+          ...(run.step === "implement" && run.returnedFrom ? { returnedFrom: run.returnedFrom } : {}),
           ...(run.sessionPath ? { sessionPath: run.sessionPath } : {}), ...(run.ciUrl ? { ciUrl: run.ciUrl } : {}),
           ...(run.step === "check" && run.pipelineBusySince !== undefined ? { reason: "Waiting for the local pipeline to become available." } :
             (run.step === "review" || run.step === "resume" || run.step === "merge") && run.reason ? { reason: run.reason.split("\n")[0]?.slice(0, 800) } : {}),

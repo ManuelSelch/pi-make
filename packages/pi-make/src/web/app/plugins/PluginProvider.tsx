@@ -28,6 +28,8 @@ class Activation {
       // eslint-disable-next-line @typescript-eslint/naming-convention
       ? { ...item, Component: this.bindSidePanel(item.Component), Icon: this.bind(item.Icon), Header: item.Header ? this.bindSidePanel(item.Header) : undefined }
       // eslint-disable-next-line @typescript-eslint/naming-convention
+      : item.placement === "home.tab" ? { ...item, Component: this.bind(item.Component), Icon: this.bind(item.Icon) }
+      // eslint-disable-next-line @typescript-eslint/naming-convention
       : { ...item, Component: this.bind(item.Component) });
   }
   bindSidePanel(renderer: (props: PluginSidePanelProps<ReactNode>) => ReactNode) {
@@ -310,7 +312,11 @@ export function PluginOverlayOutlet() {
     return Overlay ? <PluginRender key={activation.plugin.id} activation={activation} render={() => <Overlay />} /> : null;
   })}</>;
 }
-export function PluginUIOutlet({ placement, fallback = null }: { placement: Exclude<PluginUIPlacement, "side-panel">; fallback?: ReactNode }) {
+export function usePluginHomeTabs() {
+  return usePlugins().available.flatMap(slot => slot.activation.contributions)
+    .filter(item => item.placement === "home.tab");
+}
+export function PluginUIOutlet({ placement, fallback = null }: { placement: Exclude<PluginUIPlacement, "side-panel" | "home.tab">; fallback?: ReactNode }) {
   const contributions = usePlugins().available.flatMap(slot => slot.activation.contributions)
     .filter(item => item.placement !== "side-panel")
     .filter(item => item.placement === placement);

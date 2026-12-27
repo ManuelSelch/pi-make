@@ -1,0 +1,112 @@
+import { ActionIcon, Group, Select, Stack, Text } from "@mantine/core";
+import { IconArrowUpRight, IconFileCheck, IconGitBranch, IconRefresh } from "@tabler/icons-react";
+import { useState } from "react";
+import type { Board, HomeBoard as Snapshot } from "../contract.js";
+import { homeStyles } from "./home-styles.js";
+
+type Repo = Snapshot["repositories"][number];
+type ActiveRun = Board["active"][number];
+const statuses = ["All statuses", "Needs attention", "In progress", "Queued", "Recently done"];
+const columns = ["Implementing", "Merge / checks", "Approval", "Push / CI", "Done"];
+const stage = { Queued: 0, Implementing: 0, Merge: 1, "Local checks": 1, Approval: 2, Push: 3, "CI on main": 3, Done: 4 };
+const returnLabels = { Merge: "Merge conflict", "Local checks": "Fixing local checks", Approval: "Changes requested", "CI on main": "Fixing CI failure" };
+const attention = (run: ActiveRun) => run.issue === "approval" || run.issue === "question" || run.issue === "review";
+const repoFilterDefault = "all";
+
+type Props = {
+  snapshot: Snapshot;
+  openReview(repo: Repo, run: ActiveRun): void;
+  openSession(run: ActiveRun): void;
+  retryChecks(repo: Repo, run: ActiveRun): Promise<boolean>;
+};
+
+function RunLabel({ repository, run }: { repository: string; run: Board["queue"][number] }) {
+  return <div className="sf-home-task"><strong>{run.title}</strong><div><IconGitBranch size={13} aria-hidden/> {repository}<code>{run.ticket}</code></div></div>;
+}
+
+function RunBranch({ from }: { from: NonNullable<ActiveRun["returnedFrom"]> }) {
+  const end = 10 + stage[from] * 20;
+  return <div className="sf-home-branch">
+    <svg viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden><path d={`M${end} 0 Q${end} 16 ${end - 3} 16 H13 Q10 16 10 3`}/></svg>
+    <span style={{ left: `${(10 + end) / 2}%` }}>{returnLabels[from]}</span>
+  </div>;
+}
+
+function RunLane({ repo, run, openReview, openSession, retryChecks }: Omit<Props, "snapshot"> & { repo: Repo; run: ActiveRun }) {
+  const [retrying, setRetrying] = useState(false);
+  const [retryFailed, setRetryFailed] = useState(false);
+  const current = run.returnedFrom ? 0 : stage[run.phase];
+  const previous = run.returnedFrom ? stage[run.returnedFrom] : undefined;
+  const ready = repo.board.status === "ready";
+  async function retry() {
+    setRetrying(true);
+    setRetryFailed(false);
+    try { setRetryFailed(!await retryChecks(repo, run)); }
+    catch { setRetryFailed(true); }
+    finally { setRetrying(false); }
+  }
+  return <article className="sf-home-lane" aria-label={`${repo.repository} ${run.ticket}`}>
+    <div className="sf-home-lane-label">
+      <RunLabel repository={repo.repository} run={run}/>
+      {(run.issue === "question" || run.issue === "review") && <Text size="xs" c="dimmed">{run.issue === "question" ? "Question" : run.canRetryChecks ? "Checks blocked" : "Needs review"}</Text>}
+      {retryFailed && <Text size="xs" c="orange" role="status">Could not queue local checks.</Text>}
+      <Group gap={2} className="sf-home-actions" wrap="nowrap">
+        {ready && run.issue === "approval" && <ActionIcon variant="subtle" aria-label={`Review changes: ${run.ticket}`} onClick={() => openReview(repo, run)}><IconFileCheck size={17}/></ActionIcon>}
+        {ready && run.canRetryChecks && <ActionIcon variant="subtle" color="orange" loading={retrying} aria-label={`Retry local checks: ${run.ticket}`} onClick={() => { void retry(); }}><IconRefresh size={17}/></ActionIcon>}
+        {(run.sessionId || run.sessionPath) && <ActionIcon variant="subtle" color="gray" aria-label={`${run.issue === "question" ? "Open session to answer" : "Open session"}: ${run.ticket}`} onClick={() => openSession(run)}><IconArrowUpRight size={17}/></ActionIcon>}
+      </Group>
+    </div>
+    <div className="sf-home-progress" data-return={previous !== undefined}>
+      <ol aria-label={`Run progress: ${run.phase}`} className="sf-home-track">
+        {columns.map((label, index) => {
+          const state = index === current ? attention(run) ? "waiting" : "working" : index === previous ? "returned" : index < current ? "passed" : "pending";
+          return <li key={label} data-state={state} aria-current={index === current ? "step" : undefined}>
+            <span className="sf-home-dot" aria-hidden>{state === "passed" ? "✓" : state === "waiting" || state === "returned" ? "!" : ""}</span>
+            <span className="sf-home-sr">{index === current ? `${run.phase}${state === "waiting" ? " (waiting)" : ""}` : label}</span>
+          </li>;
+        })}
+      </ol>
+      {run.returnedFrom && <RunBranch from={run.returnedFrom}/>}
+    </div>
+  </article>;
+}
+
+export function FactoryHomeBoard({ snapshot, ...actions }: Props) {
+  const [selectedRepo, selectRepo] = useState(repoFilterDefault);
+  const [status, setStatus] = useState(statuses[0]!);
+  const repoFilter = snapshot.repositories.some(repo => selectedRepo === repo.repositoryId) ? selectedRepo : repoFilterDefault;
+  const repos = snapshot.repositories.filter(repo => repoFilter === repoFilterDefault || repo.repositoryId === repoFilter);
+  const runs = repos.flatMap(repo => repo.board.active.map(run => ({ repo, run })));
+  const visible = [...runs.filter(({ run }) => attention(run) && (status === statuses[0] || status === statuses[1])),
+    ...runs.filter(({ run }) => !attention(run) && (status === statuses[0] || status === statuses[2]))];
+  const queued = status === statuses[0] || status === statuses[3] ? repos.flatMap(repo => repo.board.queue.map(run => ({ repo, run }))) : [];
+  const recent = status === statuses[0] || status === statuses[4] ? repos.flatMap(repo => repo.board.recent.map(run => ({ repo, run }))).sort((a, b) => b.run.since - a.run.since) : [];
+  return <section aria-label="Factory runs">
+    <style>{homeStyles}</style>
+    <Stack gap="md">
+      {!!snapshot.repositories.length && <Group gap="xs">
+        <Select aria-label="Repository" data={[{ value: repoFilterDefault, label: "All repositories" }, ...snapshot.repositories.map(repo => ({ value: repo.repositoryId, label: repo.repository }))]} value={repoFilter} onChange={value => selectRepo(value ?? repoFilterDefault)} allowDeselect={false}/>
+        <Select aria-label="Status" data={statuses} value={status} onChange={value => setStatus(value ?? statuses[0]!)} allowDeselect={false}/>
+      </Group>}
+      {snapshot.status === "unavailable" && <Text role="status" c="orange" size="sm">Factory could not load its repositories.</Text>}
+      {repos.filter(repo => repo.board.status === "unavailable").map(repo => <Text key={repo.repositoryId} role="status" c="orange" size="sm">{repo.repository} is unavailable.</Text>)}
+      {!visible.length && !queued.length && !recent.length && snapshot.status === "ready" && <Text size="sm" c="dimmed">
+        {!repos.length ? "Configure Factory from a session in a mapped repository." : repoFilter !== repoFilterDefault || status !== statuses[0] ? "No runs match these filters." : "No Factory runs yet."}
+      </Text>}
+      {!!visible.length && <section className="sf-home-panel sf-home-scroll" aria-label="Active run graph">
+        <div className="sf-home-grid">
+          <div className="sf-home-head" aria-hidden><strong>Workflow</strong>{columns.map(label => <span key={label}>{label}</span>)}</div>
+          {visible.map(({ repo, run }) => <RunLane key={`${repo.repositoryId}/${run.id}`} repo={repo} run={run} {...actions}/>)}
+        </div>
+      </section>}
+      {[{ label: "Queued", rows: queued }, { label: "Recently done", rows: recent }].filter(group => group.rows.length).map(group => <section key={group.label} aria-label={group.label}>
+        <Text component="h2" size="sm" fw={600} mb="xs">{group.label}</Text>
+        <div className="sf-home-panel">{group.rows.map(({ repo, run }) => <div className="sf-home-list-row" key={`${repo.repositoryId}/${run.id}`}>
+          <RunLabel repository={repo.repository} run={run}/>
+          {"ciUrl" in run && typeof run.ciUrl === "string" && new URL(run.ciUrl).origin === "https://github.com" &&
+            <ActionIcon component="a" href={run.ciUrl} target="_blank" rel="noopener noreferrer" variant="subtle" color="gray" aria-label={`Open GitHub CI run: ${run.ticket}`}><IconArrowUpRight size={17}/></ActionIcon>}
+        </div>)}</div>
+      </section>)}
+    </Stack>
+  </section>;
+}

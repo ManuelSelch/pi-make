@@ -8,14 +8,18 @@ export const boardSchema = z.object({
   branch: z.string(),
   active: z.array(task.extend({
     phase: z.enum(phases), since: z.number(), issue: z.enum(["local", "ci", "merge", "question", "approval", "review"]).optional(),
+    returnedFrom: z.enum(["Merge", "Local checks", "Approval", "CI on main"]).optional(),
     canRetryChecks: z.boolean().optional(), reason: z.string().max(800).optional(), sessionId: z.string().optional(), sessionPath: z.string().optional(), ciUrl: z.string().url().optional(),
   })),
   queue: z.array(task),
   recent: z.array(task.extend({ since: z.number(), ciUrl: z.string().url().optional() })),
 });
 export type Board = z.infer<typeof boardSchema>;
+const repositoryBoard = z.object({ repositoryId: z.string().min(1), repository: z.string(), board: boardSchema });
+const homeBoard = z.object({ status: z.enum(["ready", "unavailable"]), repositories: z.array(repositoryBoard) });
+export type HomeBoard = z.infer<typeof homeBoard>;
 const selection = z.object({
-  kind: z.enum(["ready", "needs-mapping", "unavailable", "in-use"]),
+  kind: z.enum(["ready", "needs-mapping", "unavailable", "in-use", "conflict"]),
   repository: z.string().optional(), project: z.string().optional(), branch: z.string().optional(), account: z.string().optional(),
   accounts: z.array(z.object({ id: z.string(), name: z.string() })),
 });
@@ -23,16 +27,21 @@ const review = z.object({ id: z.string(), ticket: z.string(), revision: z.string
 export type Selection = z.infer<typeof selection>;
 export type Review = z.infer<typeof review>;
 const session = z.object({ sessionId: z.string().min(1) });
-const candidate = session.extend({ id: z.string().min(1), revision: z.string().uuid() });
+const repository = z.object({ repositoryId: z.string().min(1) });
+export type RunScope = z.infer<typeof session> | z.infer<typeof repository>;
+const actionInput = <T extends z.ZodRawShape>(shape: T) => z.union([session.extend(shape).strict(), repository.extend(shape).strict()]);
+const run = { id: z.string().min(1) };
+const candidate = { ...run, revision: z.string().uuid() };
 export const factoryContract = defineRemoteContract({
-  id: "software-factory", version: 2,
+  id: "software-factory", version: 3,
   methods: {
     board: { input: session, output: boardSchema },
+    "home-board": { input: z.object({}), output: homeBoard },
     settings: { input: session, output: selection },
     configure: { input: session.extend({ account: z.string().min(1) }), output: selection },
-    "retry-checks": { input: session.extend({ id: z.string().min(1) }), output: z.boolean() },
-    review: { input: session.extend({ id: z.string().min(1) }), output: review.nullable() },
-    approve: { input: candidate, output: z.boolean() },
-    "request-changes": { input: candidate.extend({ feedback: z.string().trim().min(1).max(10_000) }), output: z.boolean() },
+    "retry-checks": { input: actionInput(run), output: z.boolean() },
+    review: { input: actionInput(run), output: review.nullable() },
+    approve: { input: actionInput(candidate), output: z.boolean() },
+    "request-changes": { input: actionInput({ ...candidate, feedback: z.string().trim().min(1).max(10_000) }), output: z.boolean() },
   },
 });
