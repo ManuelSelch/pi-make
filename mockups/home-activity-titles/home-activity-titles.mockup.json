@@ -1,0 +1,19 @@
+{
+  "label": "Home Activity titles",
+  "revision": "1",
+  "status": "approved",
+  "approvedVariant": "title-first",
+  "variants": [
+    {
+      "value": "title-first",
+      "label": "Title first"
+    }
+  ],
+  "states": [
+    {
+      "value": "populated",
+      "label": "Main, solo, and shared checkouts"
+    }
+  ],
+  "toggles": []
+}

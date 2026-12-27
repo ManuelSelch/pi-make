@@ -41,24 +41,25 @@ it("shows Blocked and Ready cards and keeps Working and Later collapsed", () => 
   expect(p.onLaterToggle).toHaveBeenCalledOnce();
 });
 
-it("leads with the worktree or project and shows titles only to distinguish shared checkouts", () => {
+it("leads with session titles for main and shared checkouts, and the branch for solo worktrees", () => {
   const p = props();
-  const review = { ...p.rows[1]!, checkoutSessionTitle: "Review" };
+  const review = { ...p.rows[1]!, sharedWorktree: true };
   render(<MantineProvider><InboxPage {...p} rows={[p.rows[0]!, review, {
-    ...review, key: "implement", title: "Implement", checkoutSessionTitle: "Implement",
+    ...review, key: "implement", title: "Implement",
   }, {
-    ...review, key: "solo", title: "Solo", primaryLabel: "feature/solo", worktreeLabel: "feature/solo", checkoutSessionTitle: undefined,
+    ...review, key: "solo", title: "Solo", primaryLabel: "feature/solo", worktreeLabel: "feature/solo", sharedWorktree: false,
   }]} /></MantineProvider>);
 
-  const blocked = screen.getByRole("button", { name: "Open Decision" });
-  expect(within(blocked).getByText("Pi").tagName).toBe("STRONG");
-  expect(within(blocked).queryByText("Decision")).toBeNull();
-
-  const ready = screen.getByRole("button", { name: "Open Review" });
-  expect(within(ready).getByText("feature").tagName).toBe("STRONG");
-  expect(within(ready).getByText("Review")).toBeTruthy();
-  expect(within(screen.getByRole("button", { name: "Open Implement" })).getByText("Implement")).toBeTruthy();
-  expect(within(screen.getByRole("button", { name: "Open Solo" })).queryByText("Solo")).toBeNull();
+  for (const [title, primary, context] of [
+    ["Decision", "Decision", "Pi"],
+    ["Review", "Review", "Pi / feature"],
+    ["Implement", "Implement", "Pi / feature"],
+    ["Solo", "feature/solo", "Pi"],
+  ] as const) {
+    const row = within(screen.getByRole("button", { name: `Open ${title}` }));
+    expect(row.getByText(primary).tagName).toBe("STRONG");
+    expect(row.getByText(context).tagName).toBe("SPAN");
+  }
 });
 
 it("restores parked conversations explicitly and retains archive access", () => {

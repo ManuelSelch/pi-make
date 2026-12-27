@@ -9,20 +9,19 @@ const catalogue: ProjectCatalogue = { projects: [{ path: "/p", displayPath: "/p"
 ] }] };
 const tab: Tab = { sessionId: "runtime", sessionPath: "/a", projectPath: "/p", projectName: "Project", title: "Open A", status: "idle" };
 
-it("provides a Home subtitle only when the checkout has another conversation, including Later", () => {
+it("identifies shared worktrees for Home, including conversations in Later", () => {
   const linked = { projects: catalogue.projects.map(project => ({
     ...project, worktree: { primary: false, branch: "feat/worktree", detached: false },
   })) };
-  expect(inboxRows([tab], linked, new Set(["/b"]))[0]).toMatchObject({
-    worktreeLabel: "feat/worktree", checkoutSessionTitle: "Open A",
+  expect(inboxRows([{ ...tab, title: "New session" }], linked, new Set(["/b"]))[0]).toMatchObject({
+    worktreeLabel: "feat/worktree", sharedWorktree: true, secondaryLabel: undefined,
   });
   expect(historyRows(linked, [tab]).find(row => row.path === "/b")).toMatchObject({
-    worktreeLabel: "feat/worktree", checkoutSessionTitle: "Saved B",
+    worktreeLabel: "feat/worktree", sharedWorktree: true, secondaryLabel: "Saved B",
   });
   const only = { projects: linked.projects.map(project => ({ ...project, sessions: project.sessions.slice(0, 1) })) };
-  expect(inboxRows([tab], only, new Set())[0]?.checkoutSessionTitle).toBeUndefined();
-  expect(inboxRows([tab], catalogue, new Set(["/b"]))[0]).toMatchObject({ checkoutSessionTitle: "Open A" });
-  expect(inboxRows([tab], catalogue, new Set(["/b"]))[0]?.worktreeLabel).toBeUndefined();
+  expect(inboxRows([tab], only, new Set())[0]?.sharedWorktree).toBe(false);
+  expect(inboxRows([tab], catalogue, new Set(["/b"]))[0]).toMatchObject({ sharedWorktree: false, worktreeLabel: undefined });
 });
 
 it("does not join a live runtime to a differently cased history path", () => {

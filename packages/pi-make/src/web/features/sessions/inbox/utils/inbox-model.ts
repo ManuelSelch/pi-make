@@ -10,7 +10,7 @@ export interface InboxRow {
   primaryLabel: string;
   secondaryLabel?: string;
   worktreeLabel?: string;
-  checkoutSessionTitle?: string;
+  sharedWorktree?: boolean;
   project: string;
   branch?: string;
   modified?: number;
@@ -30,12 +30,12 @@ function checkoutConversationCounts(catalogue: ProjectCatalogue, tabs: readonly 
 
 function rowLabels(title: string, worktree: { primary: boolean; branch?: string } | undefined, conversationCount: number) {
   const worktreeLabel = worktree?.primary === false ? worktree.branch?.trim() || undefined : undefined;
-  const checkoutSessionTitle = conversationCount > 1 && title.trim() && title.trim() !== worktreeLabel && title !== "New session" ? title : undefined;
+  const sharedWorktree = Boolean(worktreeLabel) && conversationCount > 1;
   return {
     primaryLabel: worktreeLabel ?? title,
-    secondaryLabel: worktreeLabel ? checkoutSessionTitle : undefined,
+    secondaryLabel: sharedWorktree && title.trim() && title.trim() !== worktreeLabel && title !== "New session" ? title : undefined,
     worktreeLabel,
-    checkoutSessionTitle,
+    sharedWorktree,
   };
 }
 
