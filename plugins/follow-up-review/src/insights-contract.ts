@@ -16,7 +16,7 @@ function result<T extends z.ZodType>(value: T) {
 const period = z.object({ start: date, end: date, daily: z.array(count).length(30) }).strict();
 export const replyLabels = ["Accepted / continued", "Asked a question", "Requested a change", "Reported a problem", "Other / unclear"] as const;
 export const actionLabels = ["Proposed a plan", "Handed off a change", "Reported a check"] as const;
-export const outcomeLabels = ["Missed requirement", "New refinement", "Clarification", "No clear finding"] as const;
+export const outcomeLabels = ["Missed requirement", "New refinement", "Clarification", "No clear finding", "Other correction"] as const;
 export const localOverviewSchema = z.object({
   generatedAt: z.number(), ruleVersion: z.string(), projects: z.array(label),
   current: period, previous: period, today: z.object({ date, count }).strict(),
@@ -50,7 +50,7 @@ const findings = z.object({ items: z.array(findingSchema), count, pageSize: z.nu
 const consent = z.object({ id: z.uuid().nullable(), reused: count, model: modelSchema.nullable(), episodes: z.array(preparedEpisode).max(40) }).strict();
 
 export const insightsContract = defineRemoteContract({
-  id: "session-insights", version: 1,
+  id: "follow-up-review.insights", version: 1,
   methods: {
     local: { input: scope.extend({ refresh: z.boolean() }), output: result(localOverviewSchema) },
     review: { input: scope, output: result(reviewOverviewSchema) },

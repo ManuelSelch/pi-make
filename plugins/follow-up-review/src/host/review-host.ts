@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { definePlugin } from "@manuelselch/pi-sdk/plugins";
 import { reviewContract, type JobState } from "../contract.js";
+import { insightsContract } from "../insights-contract.js";
+import { createInsightsHost } from "./insights-host.js";
 import { createLocalBridge, ReviewSetupError, type PreparedReview, type ReviewBridge, type ReviewSettings } from "./bridge.js";
 
 export interface ReviewServices {
@@ -37,7 +39,7 @@ export function createReviewHandlers(services: ReviewServices, bridge: ReviewBri
       const frozen = await bridge.prepare(projectPath, lifetime.signal);
       if (lifetime.signal.aborted) return stale();
       if (!frozen.batch.cases.length) return success({ jobId: null, ...frozen });
-      if (!frozen.batch.model.trim()) return { ok: false as const, message: "Set the explanation model in Follow-up Review settings or set PI_FOLLOW_UP_MODEL on the host." };
+      if (!frozen.batch.model.trim()) return { ok: false as const, message: "Set the explanation model in Session Insights settings or set PI_FOLLOW_UP_MODEL on the host." };
       const jobId = randomUUID();
       jobs.set(jobId, { sessionId, expires: clock() + 5 * minute, stage: "prepared", frozen });
       return success({ jobId, ...frozen });
@@ -82,9 +84,12 @@ export function createReviewHandlers(services: ReviewServices, bridge: ReviewBri
 
 export function createReviewPlugin(services: ReviewServices, settings?: ReviewSettings) {
   return definePlugin({
-    id: "follow-up-review", provides: [reviewContract],
+    id: "follow-up-review", provides: [reviewContract, insightsContract],
     host: () => ({
       setup(context) {
+        const insights = createInsightsHost(settings?.apiKey);
+        context.onCleanup(insights.close);
+        context.provide(insightsContract, insights.handlers);
         const { close, ...handlers } = createReviewHandlers(services, createLocalBridge(settings));
         context.onCleanup(close);
         context.provide(reviewContract, handlers);

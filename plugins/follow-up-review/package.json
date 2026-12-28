@@ -2,7 +2,7 @@
   "name": "@manuelselch/pi-plugin-follow-up-review",
   "version": "0.1.0",
   "type": "module",
-  "description": "Review source-linked follow-up explanations from the local Jev shortlist",
+  "description": "Analyze local session activity and review recurring follow-ups with Jev",
   "files": [
     "dist",
     "README.md"
@@ -47,8 +47,8 @@
   },
   "piPlugin": {
     "id": "follow-up-review",
-    "name": "Follow-up Review",
-    "description": "Review Jev-ranked session follow-ups with cited explanations",
+    "name": "Session Insights",
+    "description": "Compare local session activity and review recurring follow-ups",
     "defaultEnabled": false,
     "order": 8,
     "host": "./catalog/host",
