@@ -36,6 +36,22 @@ const local = (clock = () => now) => createInsightsSource({ agentDir, clock });
 const sum = (items: number[]) => items.reduce((total, item) => total + item, 0);
 const git = (directory: string, ...args: string[]) => execFileSync("git", ["-C", directory, ...args], { stdio: "pipe" });
 
+test("counts a copied operation once, associates results by branch and excludes raw tool data", async () => {
+  const result = msg("result", "call", "toolResult", "Script error: SyntaxError: Bad control character in string literal in JSON PRIVATE_RESULT");
+  const tool = { ...result, message: { ...result.message, toolName: "codemode", toolCallId: "status", isError: true } };
+  const entries = [
+    msg("ask", null, "user", "Inspect status"),
+    msg("call", "ask", "assistant", [{ type: "toolCall", name: "codemode", id: "status", arguments: { code: "JSON.parse(await tools.pipeline_status({})); // PRIVATE_SCRIPT" } }]),
+    tool, { ...tool, id: "wrong-branch", parentId: "ask" },
+  ];
+  await session(standard("original"), "original", entries);
+  await session(standard("fork"), "copy", entries, cwd, standard("original"));
+  const { traces, attempts } = await local().scan(null);
+  expect(traces.map(row => row.code)).toEqual(["pipeline-json"]);
+  expect(attempts.map(row => row.operation)).toEqual(["pipeline-json"]);
+  expect(JSON.stringify({ traces, attempts })).not.toMatch(/PRIVATE_/);
+});
+
 test("counts recorded user messages in two complete local calendar windows and today to now", async () => {
   await session(standard("calendar"), "dates", [
     msg("too-old", null, "user", "Old", at(3, 1, 23)),

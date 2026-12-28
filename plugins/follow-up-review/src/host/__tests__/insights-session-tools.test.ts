@@ -6,6 +6,22 @@ import { defaultPolicy, type AnalysisObservation } from "../insights-analysis.js
 
 const result = <T>(value: T) => ({ ok: true as const, value });
 
+test("keeps agent audits scoped unless interactive cross-repository access is confirmed", async () => {
+  const audit = vi.fn().mockResolvedValue({});
+  const host = { projectFor: async () => "app", audit } as unknown as ReturnType<typeof createInsightsHost>;
+  const registerTool = vi.fn();
+  createInsightsSessionTools(host)({ registerTool });
+  const { execute } = registerTool.mock.calls.find(([tool]) => tool.name === "session_insights")![0];
+  const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const run = (allProjects: boolean, hasUI = true) => execute("id", { action: "audit", allProjects }, undefined, undefined, { cwd: "/app", hasUI, ui: { confirm } });
+  await run(false);
+  await run(true, false);
+  await run(true);
+  expect(audit.mock.calls).toEqual([["app", 1, 4]]);
+  await run(true);
+  expect(audit).toHaveBeenLastCalledWith(null, 1, 4);
+});
+
 test("confirms exact scoped evidence before the tool can submit", async () => {
   const preview = { id: "pending", model: { provider: "example", model: "model", rubric: "rubric" },
     episodes: [{ date: "2026-04-04", evidence: [{ role: "user", text: "  exact excerpt\nnot flattened" }] }] };
@@ -28,7 +44,8 @@ test("confirms exact scoped evidence before the tool can submit", async () => {
   expect(handlers.cancel).toHaveBeenCalledWith({ id: "pending" });
   handlers.cancel.mockClear();
   confirm.mockResolvedValueOnce(true);
-  await execute("id", {}, undefined, undefined, ctx);
+  await execute("id", { episodes: ["target"] }, undefined, undefined, ctx);
+  expect(handlers.prepare).toHaveBeenLastCalledWith({ project: "canonical-repo", limit: 1, episodes: ["target"] });
   expect(handlers.approve).toHaveBeenCalledOnce();
   expect(handlers.cancel).not.toHaveBeenCalled();
   handlers.prepare.mockClear();

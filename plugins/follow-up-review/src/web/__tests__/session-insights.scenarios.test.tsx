@@ -41,7 +41,8 @@ class InsightsDriver {
       replies: [{ action: "Reported a check", counts: [1, 0, 0, 3, 0] }],
     })),
     review: vi.fn<InsightsHandlers["review"]>().mockResolvedValue(ok(counts)),
-    analysis: vi.fn<InsightsHandlers["analysis"]>().mockImplementation(async () => ok({ start: "2026-04-01", end: "2026-04-30", policyVersion: "test", projects: [{
+    analysis: vi.fn<InsightsHandlers["analysis"]>().mockImplementation(async () => ok({ start: "2026-04-01", end: "2026-04-30", policyVersion: "test", storageWarning: null,
+      coverage: { projects: 1, sessions: 2, worktrees: 2, prompts: 60, followUps: 4, reviewed: 2, diagnostics: 3 }, projects: [{
       project,
       improvements: [{ id: "suggestion:compact-ui", kind: "Prompt", title: "Compact UI", user: "Asked to shorten the copy", agent: "Added two descriptions", next: "Keep one label", checked: "Checked the current mockup", sessions: 2, episodes: 3, feedback: this.feedback,
         evidence: [{ id: episode.id, session, worktree, source: episode.source, request: "Create a mockup", assistant: "Mockup is ready", reply: "Remove the extra copy" }] }],

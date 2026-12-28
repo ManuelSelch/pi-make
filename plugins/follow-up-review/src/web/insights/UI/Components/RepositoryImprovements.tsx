@@ -15,26 +15,27 @@ function Excerpts({ rows }: { rows: Evidence[] }) {
   return <Stack gap="sm">{rows.map(row => <Stack key={row.id} gap={4}>
     <Text size="xs" fw={600}>{row.session.label} / {row.worktree.label}{row.decision ? ` / ${row.decision}` : ""}</Text>
     <Text c="dimmed" size="xs" className="break-all">{sourceLocation(row.source)}</Text>
-    <EvidenceRows rows={[
+    {row.id.startsWith("trace:") ? <Text size="sm">{row.reply}</Text> : <EvidenceRows rows={[
       ...(row.request ? [{ role: "user" as const, text: row.request }] : []),
       ...(row.assistant ? [{ role: "assistant" as const, text: row.assistant }] : []),
       { role: "user", text: row.reply },
-    ]} />
+    ]} />}
   </Stack>)}</Stack>;
 }
 
 function ImprovementCard({ item, onChange, saving }: { item: Improvement; onChange: (feedback: Feedback | null) => void; saving: boolean }) {
   const [open, setOpen] = useState(false);
   const evidenceId = useId();
+  const measured = item.id.startsWith("suggestion:auto-");
   return <Paper p="md" withBorder component="article">
     <Stack gap="sm">
       <Group gap="xs">
         <Badge variant="light" color={item.kind === "Prompt" ? "teal" : item.kind === "Classifier" ? "gray" : "blue"}>{item.kind}</Badge>
-        <Text size="xs" c="dimmed">{item.sessions === 1 ? "1 session, not a recurring pattern" : `${item.sessions} independent sessions`} / {item.episodes} {item.episodes === 1 ? "episode" : "episodes"}</Text>
+        <Text size="xs" c="dimmed">{item.sessions === 1 ? "1 session, not a recurring pattern" : `${item.sessions} independent sessions`} / {item.episodes} {measured ? "events" : item.episodes === 1 ? "episode" : "episodes"}</Text>
       </Group>
       <Title order={4} size="h4">{item.title}</Title>
       <SimpleGrid cols={{ base: 1, "580px": 3 }} type="container" spacing="xs">
-        {[{ label: "You did", text: item.user }, { label: "Agent or tool did", text: item.agent }, { label: "Try next", text: item.next }].map(({ label, text }) => <Paper key={label} withBorder p="xs">
+        {[{ label: measured ? "Observed" : "You did", text: item.user }, { label: "Agent or tool did", text: item.agent }, { label: "Try next", text: item.next }].map(({ label, text }) => <Paper key={label} withBorder p="xs">
           <Text size="xs" c="dimmed">{label}</Text><Text size="sm">{text}</Text>
         </Paper>)}
       </SimpleGrid>
@@ -49,7 +50,7 @@ function ImprovementCard({ item, onChange, saving }: { item: Improvement; onChan
         </Group>
       </Group>
       {open && <Stack id={evidenceId} gap="sm">
-        <Text size="xs"><Text span fw={600}>Reviewer checked: </Text>{item.checked}</Text>
+        <Text size="xs"><Text span fw={600}>{measured ? "Local diagnostics: " : "Reviewer checked: "}</Text>{item.checked}</Text>
         <Excerpts rows={item.evidence} />
       </Stack>}
     </Stack>
@@ -90,6 +91,7 @@ export function RepositoryImprovements({ query, saving, feedbackError, onFeedbac
 }) {
   const [filter, setFilter] = useState<Filter>("open");
   const projects = query.data?.projects ?? [];
+  const coverage = query.data?.coverage;
   const hasImprovements = projects.some(row => row.improvements.some(item => (item.feedback ?? "open") === filter));
   return <Stack gap="sm" component="section" aria-label="Repository improvements">
     <Group justify="space-between" align="start">
@@ -97,6 +99,8 @@ export function RepositoryImprovements({ query, saving, feedbackError, onFeedbac
       {projects.some(row => row.improvements.length) && <SegmentedControl size="xs" value={filter} onChange={value => setFilter(value as Filter)}
         data={[{ value: "open", label: "To review" }, { value: "kept", label: "Kept" }, { value: "dismissed", label: "Dismissed" }]} />}
     </Group>
+    {coverage && <Text size="xs" c="dimmed">{coverage.sessions} sessions / {coverage.worktrees} worktrees / {coverage.followUps} follow-ups / {coverage.reviewed} Jev reviews</Text>}
+    {query.data?.storageWarning && <Alert color="orange">{query.data.storageWarning}</Alert>}
     {(query.error || feedbackError) && <Alert color="orange" role="alert">{query.error ?? feedbackError}</Alert>}
     {query.pending && !query.data && <Text size="xs" c="dimmed" role="status">Checking local episodes…</Text>}
     {query.data && !hasImprovements && <Text size="xs" c="dimmed">{filter === "open" ? "No evidence-backed recommendations to review in this scope." : "Nothing in this list yet."}</Text>}

@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { actionLabels, replyLabels, type LocalOverview, type PreparedEpisode } from "../insights-contract.js";
 import { createCheckoutLookup, discoverSessions, mapLocal, type Checkout } from "./local-files.js";
 import { readLocalSession, type LocalSession } from "./local-turns.js";
+import type { Attempt, Trace } from "./insights-traces.js";
 import type { AnalysisObservation } from "./insights-analysis.js";
 
 const RULE_VERSION = "local-v1";
@@ -57,13 +58,13 @@ function originalsFirst(sessions: LocalSession[]) {
   return ordered;
 }
 
-type Result = { overview: LocalOverview; episodes: PreparedEpisode[]; observations: AnalysisObservation[] };
+type Result = { overview: LocalOverview; episodes: PreparedEpisode[]; observations: AnalysisObservation[]; traces: Trace[]; attempts: Attempt[] };
 type Checkouts = Map<string, Checkout>;
 interface LocalIndex { sessions: LocalSession[]; checkouts: Checkouts }
 
 function summarize(sessions: LocalSession[], checkouts: Checkouts, project: string | null, now: number, days: ReturnType<typeof calendar>): Result {
   const { current, previous, today, dates } = days;
-  const active = sessions.filter(session => session.prompts.some(prompt => prompt.at >= days.countFrom && prompt.at <= now));
+  const active = sessions.filter(session => session.prompts.some(prompt => prompt.at >= days.countFrom && prompt.at <= now) || session.traces.some(trace => trace.at <= now) || session.attempts.some(call => call.at <= now));
   const paths = [...new Set(active.map(session => checkouts.get(session.cwd)!.project))].sort();
   const overview: LocalOverview = {
     generatedAt: now, ruleVersion: RULE_VERSION, projects: paths.map(pathLabel), current: current.range, previous: previous.range, today,
@@ -71,6 +72,8 @@ function summarize(sessions: LocalSession[], checkouts: Checkouts, project: stri
   };
   const seen = new Set<string>();
   const cases: { at: number; episode: PreparedEpisode }[] = [];
+  const traces = new Map<string, Trace>();
+  const attempts = new Map<string, Attempt>();
   const observations: { at: number; value: AnalysisObservation }[] = [];
   // Each persisted user entry belongs to every scope containing a copy, but only once per scope.
   for (const session of originalsFirst(active.filter(session => project === null || key(checkouts.get(session.cwd)!.project) === project))) {
@@ -78,6 +81,19 @@ function summarize(sessions: LocalSession[], checkouts: Checkouts, project: stri
     const projectLabel = pathLabel(checkout.project);
     const worktree = pathLabel(checkout.worktree);
     const sessionLabel = { id: key(session.id), label: session.name || basename(session.file, ".jsonl") };
+    for (const attempt of session.attempts) {
+      const date = dateKey(attempt.at);
+      if (attempt.at > now || (dates.get(date) ?? -1) < DAYS || attempts.has(attempt.id)) continue;
+      attempts.set(attempt.id, { id: attempt.id, date, session: sessionLabel.id, project: projectLabel.id, operation: attempt.operation, failed: attempt.failed });
+    }
+    for (const trace of session.traces) {
+      const date = dateKey(trace.at);
+      if (trace.at > now || (dates.get(date) ?? -1) < DAYS) continue;
+      const id = `trace:${hash(JSON.stringify([trace.id, trace.code, trace.detail]))}`;
+      if (traces.has(id)) continue;
+      traces.set(id, { id, date, project: projectLabel, worktree, session: sessionLabel, tool: trace.tool, code: trace.code,
+        detail: trace.detail, failed: true, source: `${pathToFileURL(session.file).href}#L${trace.line}` });
+    }
     for (const prompt of session.prompts) {
       if (prompt.at > now || seen.has(prompt.id)) continue;
       const date = dateKey(prompt.at);
@@ -101,13 +117,19 @@ function summarize(sessions: LocalSession[], checkouts: Checkouts, project: stri
       if (source.length > 4096) continue;
       const identity = { id: `episode:${hash(prompt.id)}`, date, project: projectLabel, worktree, session: sessionLabel, source };
       if (prompt.observation) observations.push({ at: prompt.at, value: { ...identity, ...prompt.observation, matched: !!match } });
+      const observation = prompt.observation;
+      if (!match && observation?.request && observation.assistant.length >= 60 && /\b(?:wrong|broken|missing|forgot|still|instead|revert|doesn['’]t work|did not work|should have)\b/i.test(observation.reply)) {
+        cases.push({ at: prompt.at, episode: { ...identity, title: "Follow-up after an unclassified response", evidence: [
+          { role: "user", text: observation.request }, { role: "assistant", text: observation.assistant }, { role: "user", text: observation.reply },
+        ] } });
+      }
       if (match?.evidence) cases.push({ at: prompt.at, episode: {
         ...identity, title: actionLabels[match.action], evidence: match.evidence.map(row => ({ ...row })),
       } });
     }
   }
   cases.sort((a, b) => b.at - a.at || a.episode.id.localeCompare(b.episode.id));
-  return { overview, episodes: cases.map(({ episode }) => episode), observations: observations.sort((a, b) => a.at - b.at).map(item => item.value) };
+  return { overview, attempts: [...attempts.values()], traces: [...traces.values()], episodes: cases.map(({ episode }) => episode), observations: observations.sort((a, b) => a.at - b.at).map(item => item.value) };
 }
 
 interface CachedSession {

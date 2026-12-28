@@ -29,6 +29,8 @@ const approval = z.object({
 }).strict();
 export const analysisSchema = z.object({
   start: z.string(), end: z.string(), policyVersion: z.string(),
+  coverage: z.object({ projects: count, worktrees: count, sessions: count, prompts: count, followUps: count, reviewed: count, diagnostics: count }).strict(),
+  storageWarning: z.string().nullable(),
   projects: z.array(z.object({ project: label, improvements: z.array(improvement), approvals: z.array(approval) }).strict()),
 }).strict();
 export type RepositoryAnalysis = z.infer<typeof analysisSchema>;

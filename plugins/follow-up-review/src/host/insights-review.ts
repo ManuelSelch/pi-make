@@ -47,7 +47,15 @@ function priority({ evidence }: Candidate) {
 }
 
 function selectBatch(candidates: Candidate[], size: number) {
-  const ranked = [0, 1, 2].map(rank => candidates.filter(entry => priority(entry) === rank));
+  // Spread the first pass across sessions, rather than spending a batch on one long revision loop.
+  const seen = new Set<string>();
+  const first: Candidate[] = [], remaining: Candidate[] = [];
+  for (const entry of [...candidates].sort((a, b) => priority(a) - priority(b))) {
+    const id = entry.episode.session.id;
+    (seen.has(id) ? remaining : first).push(entry);
+    seen.add(id);
+  }
+  const ranked = [0, 1, 2].map(rank => [...first, ...remaining].filter(entry => priority(entry) === rank));
   // Reserve space for ordinary and unclear replies: this is a targeted sample, not a population rate.
   const reserve = size >= 3 ? Math.max(1, Math.floor(size / 8)) : 0;
   const selected = [...ranked[0]!.slice(0, size - 2 * reserve), ...ranked[1]!.slice(0, reserve), ...ranked[2]!.slice(0, reserve)];
@@ -110,6 +118,7 @@ function safePattern(pattern: string | null, evidence: EvidenceRow[]) {
 }
 
 export function createInsightsReview(options: Options): {
+  verdicts(episodes: PreparedEpisode[]): Finding[];
   close(): void; feedbackFor: Store["feedback"]; suggestions: Store["suggestions"]; saveSuggestion: Store["saveSuggestion"]; handlers: ReviewHandlers;
 } {
   let closed = false;
@@ -183,6 +192,7 @@ export function createInsightsReview(options: Options): {
       resetStorage();
       coverage.clear();
     },
+    verdicts(episodes) { return savedFindings(storage(), episodes.map(candidate)); },
     feedbackFor(project) { return storage().feedback(project); },
     suggestions(project) { return storage().suggestions(project); },
     saveSuggestion(project, suggestion) { storage().saveSuggestion(project, suggestion); },
@@ -216,7 +226,7 @@ export function createInsightsReview(options: Options): {
         message ??= model ? null : unavailable;
         return ok(structuredClone({ ...summary, available: message === null, message, job: lastJob }));
       },
-      async prepare({ project, limit: size = limit }) {
+      async prepare({ project, limit: size = limit, episodes }) {
         if (closed) return fail(closedError);
         if (active) return fail(busy);
         pending = undefined;
@@ -235,6 +245,7 @@ export function createInsightsReview(options: Options): {
         if (!model) return fail(unavailable);
         try {
           const db = storage();
+          if (episodes) entries = entries.filter(entry => episodes.includes(entry.episode.id));
           const fresh = entries.filter(entry => !db.has(entry.episode.id, entry.fingerprint, model));
           const selected = selectBatch(fresh, size);
           const id = selected.length ? randomUUID() : null;
