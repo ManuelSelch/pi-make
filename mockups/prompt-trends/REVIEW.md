@@ -1,0 +1,7 @@
+# Session Insights review
+
+- **New:** Open the **Session Insights** tab alongside Activity in Pi Make to see local activity and the last saved findings. Changing project scope updates the agent-action/reply chart, reviewed outcomes, and recurring corrections. Review findings are aggregates first; individual evidence is optional. Use **Browse findings** to open a full page, drill into a project, worktree, and session, then return via **Back to overview**. The 30-day comparison excludes today. The existing Activity plugin remains the place for recorded duration.
+- **Preserved:** The existing worktree scan remains available from the dashboard’s **Worktree review** action. No excerpts are sent by scanning, filtering, refreshing, or dismissing the review preview.
+- **Review:** Open a new batch, inspect the destination and excerpts, and dismiss it. Reopen and approve it; local counts stay visible while the review runs. Switch to Activity and return to Session Insights to see its status and saved results.
+- **Production acceptance:** Reopening the same range reuses matching completed episodes, including after a server restart. Interrupted requests are not silently resent. A changed episode must be previewed and approved again.
+- **Mockup only:** All values, destinations, and excerpts are fictional. Progress and reuse are simulated in page memory; the mockup does not read logs, contact Jev, or persist results.
