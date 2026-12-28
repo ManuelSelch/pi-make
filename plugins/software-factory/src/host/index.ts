@@ -13,6 +13,7 @@ export interface FactoryServices {
   getSession(id: string): Promise<{ projectPath: string; sessionPath?: string; status: "idle" | "running" | "blocked" }>;
   createSession(projectPath: string): Promise<string>;
   openSavedSession(sessionPath: string): Promise<string>;
+  archiveSession(sessionPath: string, archived: boolean): Promise<void>;
   runSessionTurn(sessionId: string, message: string, signal?: AbortSignal, hidden?: boolean): Promise<void>;
   onSessionInput(handler: (id: string, input: { sessionPath?: string; isStreaming: boolean; text: string; record(text: string): void }) => Promise<boolean>): () => void;
   recordSessionNotice(sessionId: string, text: string): Promise<void>;
@@ -97,6 +98,7 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
             if (opened.projectPath !== run.worktree || opened.status !== "idle") throw new Error("Factory session is not ready.");
             return { sessionId: id, sessionPath: opened.sessionPath };
           },
+          archiveSession: path => services.archiveSession(path, true),
           async replyNotice(run, message) {
             const live = run.sessionId && await services.getSession(run.sessionId).catch(() => undefined);
             const id = live ? run.sessionId : run.sessionPath && await services.openSavedSession(run.sessionPath);
