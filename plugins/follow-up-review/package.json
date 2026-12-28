@@ -55,7 +55,6 @@
     "host": "./catalog/host",
     "web": "./catalog/web",
     "settings": [
-      { "id": "explanationModel", "label": "Explanation model", "type": "text" },
       { "id": "apiKey", "label": "OpenRouter API key", "type": "secret" }
     ]
   },

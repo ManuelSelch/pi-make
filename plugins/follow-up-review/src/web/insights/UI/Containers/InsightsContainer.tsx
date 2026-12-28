@@ -1,7 +1,7 @@
 import { Box } from "@mantine/core";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { PluginSidePanelProps, PluginUIHost } from "@manuelselch/pi-sdk/plugins";
-import type { Feedback, Signal } from "../../../../analysis-contract.js";
+import { useLayoutEffect, useRef, useState } from "react";
+import type { PluginUIHost } from "@manuelselch/pi-sdk/plugins";
+import type { Feedback } from "../../../../analysis-contract.js";
 import type { LocalOverview } from "../../../../insights-contract.js";
 import { insightsRpc } from "../../App/rpc.js";
 import { useInsightsQuery } from "../../App/use-insights-query.js";
@@ -13,17 +13,12 @@ import { Overview } from "../Components/Overview.js";
 import { SavedReview } from "../Components/SavedReview.js";
 import { RepositoryImprovements } from "../Components/RepositoryImprovements.js";
 import { FindingsContainer } from "./FindingsContainer.js";
-import { WorktreeReviewDialog } from "./WorktreeReviewDialog.js";
 
-export function InsightsContainer({ host, active, RefreshAction }: {
-  host: PluginUIHost; active: boolean; RefreshAction: PluginSidePanelProps<ReactNode>["RefreshAction"];
-}) {
+export function InsightsContainer({ host, active }: { host: PluginUIHost; active: boolean }) {
   const { connected, request } = host;
   const rpc = insightsRpc(request);
   const [project, setProject] = useState<string | null>(null);
   const [browse, setBrowse] = useState(false);
-  const [worktree, setWorktree] = useState(false);
-  const [openedWorktree, setOpenedWorktree] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const focusOverview = useRef(false);
   const local = useInsightsQuery(JSON.stringify(project), connected, () => rpc.local({ project, refresh: false }));
@@ -31,7 +26,7 @@ export function InsightsContainer({ host, active, RefreshAction }: {
   const [savingFeedback, setSavingFeedback] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string>();
   const analysis = useInsightsQuery(JSON.stringify([project, analysisRevision]), active && connected, () => rpc.analysis({ project }));
-  async function saveFeedback(repository: string, signal: Signal, value: Feedback | null) {
+  async function saveFeedback(repository: string, signal: string, value: Feedback | null) {
     setSavingFeedback(true);
     setFeedbackError(undefined);
     try {
@@ -41,7 +36,7 @@ export function InsightsContainer({ host, active, RefreshAction }: {
     } catch { setFeedbackError("Could not save your feedback. Please try again."); }
     finally { setSavingFeedback(false); }
   }
-  const consent = useReviewConsent(rpc, project, active && !browse && !worktree, connected);
+  const consent = useReviewConsent(rpc, project, active && !browse, connected);
   const approval = consent.approval?.project === project ? consent.approval : undefined;
   const saved = useReviewOverview(rpc, project, connected, consent.revision, !!approval);
   const focus = host.useOverlayFocus(consent.preview !== null);
@@ -55,12 +50,11 @@ export function InsightsContainer({ host, active, RefreshAction }: {
   const savedRevision = currentJob ? JSON.stringify(currentJob) : undefined;
 
   useLayoutEffect(() => {
-    if (!active) setWorktree(false);
     if (!browse && focusOverview.current) {
       heading.current?.focus();
       focusOverview.current = false;
     }
-  }, [active, browse]);
+  }, [browse]);
 
   return <>
     <Box p="md" className="@container min-h-0 min-w-0 flex-1 overflow-y-auto">
@@ -68,7 +62,7 @@ export function InsightsContainer({ host, active, RefreshAction }: {
         savedRevision={currentJob?.status === "running" ? currentJob.id : savedRevision}
         onBack={() => { focusOverview.current = true; setBrowse(false); }} />
         : <Overview project={project} projects={projects.current} onProject={setProject}
-          heading={heading} onWorktree={() => { setOpenedWorktree(true); setWorktree(true); }}
+          heading={heading}
           improvements={<RepositoryImprovements query={analysis} saving={savingFeedback || !connected} feedbackError={feedbackError}
             onFeedback={(repository, signal, value) => { void saveFeedback(repository, signal, value); }} />}
           local={<LocalActivity query={local} />}
@@ -80,6 +74,5 @@ export function InsightsContainer({ host, active, RefreshAction }: {
     </Box>
     <EpisodeConsent preview={consent.preview} approving={consent.busy === "approve"} connected={connected}
       error={consent.error} onApprove={() => { void consent.approve(); }} onClose={consent.dismiss} onExit={focus.onExitTransitionEnd} />
-    {openedWorktree && <WorktreeReviewDialog host={host} opened={active && worktree} onClose={() => setWorktree(false)} RefreshAction={RefreshAction} />}
   </>;
 }

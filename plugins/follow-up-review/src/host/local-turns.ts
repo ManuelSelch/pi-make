@@ -1,3 +1,4 @@
+import { diagnostic, operation, type JournalTrace, type JournalAttempt, type Operation } from "./insights-traces.js";
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import type { EvidenceRow } from "../insights-contract.js";
@@ -24,6 +25,8 @@ export interface LocalSession {
   parent?: string;
   name?: string;
   prompts: Prompt[];
+  traces: JournalTrace[];
+  attempts: JournalAttempt[];
 }
 interface Match { action: Action; row: EvidenceRow }
 interface Turn {
@@ -31,6 +34,7 @@ interface Turn {
   rows?: EvidenceRow[];
   match?: Match;
   checks?: string[];
+  operations?: Map<string, Operation>;
   response?: string;
   responseId?: string;
   cycle?: Omit<Proposal, "decision">;
@@ -99,12 +103,15 @@ function agentStep(previous: Turn, message: Json, role: "assistant" | "toolResul
   let checks = previous.checks;
   let action = role === "assistant" ? statedAction(body) : undefined;
   const calls: string[] = [];
+  const operations = role === "assistant" ? new Map<string, Operation>() : previous.operations;
   if (role === "assistant" && Array.isArray(message.content)) {
     for (const part of message.content) {
       const call = object(part);
       if (call?.type !== "toolCall") continue;
       const name = toolName(call.name);
       const id = string(call.id);
+      const op = operation(name, object(call.arguments));
+      if (op && id) operations?.set(id, op);
       if (id && isCheck(name, object(call.arguments))) checks = [...(checks ?? []).slice(1 - MAX_CHECK_CALLS), id];
       if (calls.length < 5) calls.push(`Called ${name}`);
     }
@@ -115,7 +122,7 @@ function agentStep(previous: Turn, message: Json, role: "assistant" | "toolResul
   const detail = clip([body, ...calls].filter(Boolean).join("\n")) || (role === "toolResult" && action === 2 ? `Result from ${name}` : "");
   if (!detail) return previous;
   const row: EvidenceRow = { role, text: detail };
-  return { ...previous, ...(role === "assistant" && body && { response: body, responseId: entryId }),
+  return { ...previous, operations, ...(role === "assistant" && body && { response: body, responseId: entryId }),
     rows: [...(previous.rows ?? []).slice(1 - MAX_AGENT_ROWS), row], checks, match: action === undefined ? previous.match : { action, row } };
 }
 
@@ -151,7 +158,7 @@ export async function readLocalSession(file: string, countFrom: number, reviewFr
         const id = string(entry?.id);
         if (entry?.type !== "session" || !id) return undefined;
         sessionStart = time(entry.timestamp);
-        session = { file, id, cwd: string(entry.cwd) ?? "", parent: string(entry.parentSession), prompts: [] };
+        session = { file, id, cwd: string(entry.cwd) ?? "", parent: string(entry.parentSession), prompts: [], traces: [], attempts: [] };
         continue;
       }
       if (!session || !entry) continue;
@@ -181,7 +188,21 @@ export async function readLocalSession(file: string, countFrom: number, reviewFr
           ? { id: proposal.id, kind: proposal.kind, revised: proposal.revised || proposal.decision === "revision", discussed: !!proposal.discussed || proposal.decision === "question" }
           : undefined };
       } else if (message?.role === "assistant" || message?.role === "toolResult") {
-        next = agentStep(previous, message, message.role, id ?? `${session.id}:${lineNumber - 1}`);
+        const entryId = id ?? `${session.id}:${lineNumber - 1}`;
+        if (message.role === "toolResult") {
+          const at = time(message.timestamp) ?? time(entry.timestamp);
+          const op = previous.operations?.get(string(message.toolCallId) ?? "");
+          const failed = message.isError === true;
+          if (at !== undefined && at >= reviewFrom && op && op !== "merge" && typeof message.isError === "boolean")
+            session.attempts.push({ id: entryId, at, operation: op, failed });
+          if (at !== undefined && at >= reviewFrom && (failed || op === "merge")) {
+            const tool = toolName(message.toolName);
+            const content = Array.isArray(message.content) ? message.content : [message.content];
+            const body = content.map(part => typeof part === "string" ? part : string(object(part)?.text) ?? "").join("\n").slice(0, 32_000);
+            for (const failure of diagnostic(tool, body, failed, op)) session.traces.push({ ...failure, id: entryId, at, tool, line: lineNumber, failed: true });
+          }
+        }
+        next = agentStep(previous, message, message.role, entryId);
       }
       if (id) states.set(id, next);
     }
