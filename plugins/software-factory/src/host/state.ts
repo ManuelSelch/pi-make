@@ -27,7 +27,10 @@ const state = task.extend({
   reviewerOwns: z.boolean().optional(),
   reviewId: z.string().uuid().optional(),
   resumeTo: z.enum(["implement", "merge", "check", "push"]).optional(),
+  // Approval anchors the reviewed scope; local verification tracks the current candidate separately.
   approval: z.object({ revision: z.string().uuid(), sha: z.string(), base: z.string() }).optional(),
+  localCheck: z.object({ sha: z.string(), base: z.string(), executedOn: z.object({ sha: z.string(), base: z.string() }) }).optional(),
+  taskBrief: z.string().optional(),
 });
 export type Run = z.infer<typeof state>;
 const stateFile = z.object({ binding: z.string(), runs: z.array(state).refine(runs =>

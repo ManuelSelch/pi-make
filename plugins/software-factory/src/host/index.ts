@@ -227,8 +227,11 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
               JSON.stringify(existing.statuses) === JSON.stringify(mapped.statuses) && current) return selection(mapped, existing.target, account);
             const target = await discoverTarget(projectPath);
             if (target.repository !== projectPath || conflicts(target, mapped.scope, existing)) return missing("conflict");
-            const setup: RepositorySetup = { target, scope: mapped.scope, account, reviewerId: mapped.reviewerId, statuses: mapped.statuses,
-              workerLimit: existing?.workerLimit, labels: { project: mapped.project, account: member.name } };
+            const setup: RepositorySetup = {
+              target: { ...target, sensitivePaths: existing?.target.sensitivePaths }, scope: mapped.scope, account,
+              reviewerId: mapped.reviewerId, statuses: mapped.statuses, workerLimit: existing?.workerLimit,
+              labels: { project: mapped.project, account: member.name },
+            };
             const replacement = await start(setup);
             const registry = existing ? saved.map(entry => entry === existing ? setup : entry) : [...saved, setup];
             try { await paths.save(registry); }
