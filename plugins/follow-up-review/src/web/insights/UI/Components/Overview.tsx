@@ -6,10 +6,10 @@ import { ProjectSelect } from "./ProjectSelect.js";
 
 interface Props {
   project: string | null; projects: LocalOverview["projects"]; onProject: (project: string | null) => void;
-  onWorktree: () => void; local: ReactNode; review: ReactNode; heading: Ref<HTMLHeadingElement>;
+  onWorktree: () => void; local: ReactNode; review: ReactNode; improvements: ReactNode; heading: Ref<HTMLHeadingElement>;
 }
 
-export function Overview({ project, projects, onProject, onWorktree, local, review, heading }: Props) {
+export function Overview({ project, projects, onProject, onWorktree, local, review, improvements, heading }: Props) {
   return <Stack component="section" aria-labelledby="session-insights-heading" gap="md">
     <Group justify="space-between" align="end" gap="sm">
       <div>
@@ -21,6 +21,7 @@ export function Overview({ project, projects, onProject, onWorktree, local, revi
         <Button size="xs" variant="default" leftSection={<IconGitBranch size={14} />} onClick={onWorktree}>Worktree review</Button>
       </Group>
     </Group>
+    {improvements}
     <div className="grid min-w-0 items-start gap-4 @[760px]:grid-cols-[minmax(0,4fr)_minmax(0,3fr)]">
       {local}
       {review}

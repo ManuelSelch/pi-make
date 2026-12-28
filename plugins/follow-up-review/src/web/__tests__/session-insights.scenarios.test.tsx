@@ -19,6 +19,13 @@ const running = { id, status: "running" as const, total: 1, completed: 0, failed
 const counts = { available: true, message: null, eligible: 3, reviewed: 2, findings: 1, outcomes: [], patterns: [], job: null };
 const ok = <T,>(value: T) => ({ ok: true as const, value });
 
+test("shows repository-level recommendations and approval evidence independently of Jev", async () => {
+  const driver = new InsightsDriver();
+  driver.reportUnavailable();
+  driver.open();
+  await driver.checkImprovements();
+});
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(done => { resolve = done; });
@@ -26,6 +33,7 @@ function deferred<T>() {
 }
 
 class InsightsDriver {
+  private feedback: "kept" | "dismissed" | null = null;
   private methods = {
     local: vi.fn<InsightsHandlers["local"]>().mockResolvedValue(ok({ generatedAt: 0, ruleVersion: "1", projects: [project],
       current: { start: "2026-04-01", end: "2026-04-30", daily: Array(30).fill(2) },
@@ -33,6 +41,13 @@ class InsightsDriver {
       replies: [{ action: "Reported a check", counts: [1, 0, 0, 3, 0] }],
     })),
     review: vi.fn<InsightsHandlers["review"]>().mockResolvedValue(ok(counts)),
+    analysis: vi.fn<InsightsHandlers["analysis"]>().mockImplementation(async () => ok({ start: "2026-04-01", end: "2026-04-30", policyVersion: "test", projects: [{
+      project,
+      improvements: [{ id: "compact-ui", kind: "Prompt", title: "Compact UI", user: "Asked to shorten the copy", agent: "Added two descriptions", next: "Keep one label", sessions: 2, episodes: 3, feedback: this.feedback,
+        evidence: [{ id: episode.id, session, worktree, source: episode.source, request: "Create a mockup", assistant: "Mockup is ready", reply: "Remove the extra copy" }] }],
+      approvals: [{ feature: "UI controls and dialogs", direct: 2, afterDiscussion: 1, revisedAndApproved: 3, revisedNotApproved: 1, open: 1, observed: 8, examples: [] }],
+    }] })),
+    feedback: vi.fn<InsightsHandlers["feedback"]>().mockImplementation(async ({ value }) => { this.feedback = value; return ok(null); }),
     prepare: vi.fn<InsightsHandlers["prepare"]>().mockResolvedValue(ok({ id, reused: 2, model, episodes: [{ ...episode, evidence }] })),
     cancel: vi.fn<InsightsHandlers["cancel"]>().mockResolvedValue(ok(null)),
     approve: vi.fn<InsightsHandlers["approve"]>().mockResolvedValue(ok(running)),
@@ -65,6 +80,17 @@ class InsightsDriver {
     else this.view = render(view);
   }
   reload() { this.view?.unmount(); this.view = undefined; this.open(); }
+  async checkImprovements() {
+    const area = within(await screen.findByRole("region", { name: "Improvements for Sample project" }));
+    expect(area.getByText("2 independent sessions / 3 episodes")).toBeTruthy();
+    expect(area.getByRole("columnheader", { name: "Revised and approved" })).toBeTruthy();
+    await act(async () => { fireEvent.click(area.getByRole("button", { name: "Evidence" })); });
+    expect(area.getByText("Remove the extra copy")).toBeTruthy();
+    await act(async () => { fireEvent.click(area.getByRole("button", { name: "Keep for review" })); });
+    expect(this.methods.feedback).toHaveBeenCalledWith({ project: project.id, signal: "compact-ui", value: "kept" });
+    await act(async () => { fireEvent.click(screen.getByText("Kept")); });
+    expect(await screen.findByRole("button", { name: "Return to review" })).toBeTruthy();
+  }
   deferReview() {
     const response = deferred<Awaited<ReturnType<InsightsHandlers["review"]>>>();
     this.methods.review.mockReturnValueOnce(response.promise);

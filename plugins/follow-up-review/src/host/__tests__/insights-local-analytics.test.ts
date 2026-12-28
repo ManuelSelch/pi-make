@@ -105,6 +105,35 @@ test("merges linked Git worktrees and scopes before deduplicating copied history
   expect(surviving.episodes.find(episode => episode.id === main.id)?.session.id).toBe("linked");
 });
 
+test("merges retired sibling worktrees without changing their episode IDs", async () => {
+  git(cwd, "init", "-q");
+  const retired = join(root, "sample project-worktrees", "removed-branch", "src");
+  await session(standard("retired"), "retired", [
+    msg("ask", null, "user", "Fix it"), msg("answer", "ask", "assistant", "Implemented the fix."), msg("reply", "answer", "user", "Looks good"),
+  ], retired);
+  const result = await local().scan(null);
+  expect(result.overview.projects.map(item => item.label)).toEqual(["sample project"]);
+  expect(result.episodes[0]).toMatchObject({ worktree: { label: "removed-branch" }, project: { label: "sample project" } });
+});
+
+test("tracks mockup revisions on their branch and ignores generated task setup as a review reply", async () => {
+  await session(standard("mockup"), "session", [
+    msg("ask", null, "user", "Mock up the command menu"),
+    msg("draft", "ask", "assistant", "Mockup ready. Please review the mockup."),
+    msg("revision", "draft", "user", "Looks good, but remove the description."),
+    msg("setup", "draft", "user", "Work on the assigned task in this worktree only. Implement and test."),
+    msg("redraft", "revision", "assistant", "Mockup ready. The description is gone."),
+    msg("accept", "redraft", "user", "Approved. Implement."),
+    msg("other-branch", "draft", "user", "What happens when I hit Escape?"),
+  ]);
+  const { observations, overview } = await local().scan(null);
+  expect(sum(overview.current.daily)).toBe(5);
+  expect(observations.map(row => row.proposal?.decision)).toEqual([undefined, "revision", "approved", "question"]);
+  expect(observations[2]?.proposal).toMatchObject({ id: observations[1]?.proposal?.id, revised: true });
+  expect(observations[3]?.proposal).toMatchObject({ id: observations[2]?.proposal?.id, revised: false });
+  expect(observations[3]?.matched).toBe(false);
+});
+
 test("uses only actual intervening ancestry and emits bounded evidence ending at the observed reply", async () => {
   const text = "Use only fixtures. " + "x".repeat(2_000);
   const extraRows = Array.from({ length: 6 }, (_, index) => msg(`extra-${index}`, index ? `extra-${index - 1}` : "proposal", "assistant", "A background note"));

@@ -82,12 +82,11 @@ export function createReviewHandlers(services: ReviewServices, bridge: ReviewBri
   };
 }
 
-export function createReviewPlugin(services: ReviewServices, settings?: ReviewSettings) {
+export function createReviewPlugin(services: ReviewServices, settings?: ReviewSettings, insights = createInsightsHost(settings?.apiKey)) {
   return definePlugin({
     id: "follow-up-review", provides: [reviewContract, insightsContract],
     host: () => ({
       setup(context) {
-        const insights = createInsightsHost(settings?.apiKey);
         context.onCleanup(insights.close);
         context.provide(insightsContract, insights.handlers);
         const { close, ...handlers } = createReviewHandlers(services, createLocalBridge(settings));

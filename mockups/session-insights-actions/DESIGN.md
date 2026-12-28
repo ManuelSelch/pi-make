@@ -1,0 +1,7 @@
+# Session Insights improvements
+
+- Revision 1 (`session-insights-actions`, desktop): approved by the user with the implementation request. Decisions are grouped by repository. Worktree and session remain on evidence rows, not as the primary grouping. Counts represent distinct sessions; several replies about one issue in one session count once.
+- Each card contrasts the user's action with the agent or tool's response, then separates prompt changes from harness/tool suggestions. The initial prototype uses fictionalized examples, fake state and no backend. “Keep” and “Dismiss” are review feedback, not permission to change prompts, rules, or the harness.
+- Preserve the local activity, raw findings, worktree review and evidence-consent journeys; this mockup explores the new improvements view, not a replacement for them.
+- Agent loop to validate before enabling writes: preview project-scoped evidence; run approved batches; export evidence references and labels; propose a versioned classifier config diff; measure it against a user-confirmed holdout split by session, with both matched and skipped turns. Keep ambiguous examples separate. Never self-promote a rule using only generated labels.
+- Start with a project-scoped policy for classification examples, grouping and sampling. Keep provider credentials, external submission approval and executable logic outside editable policy. Add global defaults only once a change proves useful across repositories.

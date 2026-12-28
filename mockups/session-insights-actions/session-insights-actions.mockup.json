@@ -1,0 +1,23 @@
+{
+  "label": "Session Insights improvements",
+  "revision": "1",
+  "status": "approved",
+  "approvedVariant": "desktop",
+  "variants": [
+    {
+      "value": "desktop",
+      "label": "Desktop"
+    }
+  ],
+  "states": [
+    {
+      "value": "populated",
+      "label": "Recurring improvements"
+    },
+    {
+      "value": "empty",
+      "label": "Not enough evidence"
+    }
+  ],
+  "toggles": []
+}
