@@ -115,6 +115,7 @@ export class WebSocketTransport {
   async archivePluginSession(sessionPath: string, archived: boolean): Promise<void> {
     await this.chat.archiveSession(sessionPath, archived);
     this.publisher.inventoryChanged();
+    void this.publisher.refreshProjects(true);
   }
   async close(): Promise<void> {
     this.unsubscribe();

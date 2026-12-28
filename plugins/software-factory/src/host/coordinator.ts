@@ -21,6 +21,7 @@ export interface Ports {
   };
   checkout(run: Run): Promise<string>;
   session(run: Run): Promise<{ sessionId: string; sessionPath?: string }>;
+  archiveSession(path: string): Promise<void>;
   prompt(id: string, message: string, signal: AbortSignal, hidden?: boolean): Promise<void>;
   replyNotice(run: Run, message: string): Promise<void>;
   prepareCiRepair?(path: string): Promise<void>;
@@ -165,7 +166,7 @@ export function createCoordinator(ports: Ports) {
           if (task.status !== rules.progress || task.assigneeId !== rules.factory) return stillOwned(run).then(() => undefined);
           await tracker.move(run.id, rules.done, rules.progress, rules.factory);
         }
-        return move(run, "done");
+        return move(run, "done", { archivePending: run.sessionPath ? true : undefined });
       }
       case "blocked": case "approval": case "review": case "done": case "cancelling": case "cancelled": return;
     }
@@ -296,6 +297,24 @@ export function createCoordinator(ports: Ports) {
     } catch { /* save() makes a failed repository store unavailable. */ }
     finally { settling.delete(run); }
   }
+  const canArchive = (run: Run) => run.step === "done" && run.archivePending && !!run.sessionPath &&
+    !busy.has(run) && !coolingDown(run);
+
+  async function archiveCompletedSession(run: Run) {
+    const path = run.sessionPath;
+    if (stopped() || !path || !canArchive(run)) return;
+    await exclusive(run, async () => {
+      try {
+        await ports.archiveSession(path);
+        run.archivePending = undefined;
+        await save();
+      } catch {
+        // Archiving is follow-up work. Neither a busy session nor a failed archive reopens the run.
+        if (!stopped()) retryAfter.set(run, Date.now() + 30_000);
+      }
+    });
+  }
+
   const taskRecorded = (task: Task) => ports.runs.some(run => run.id === task.id);
   const canRestart = (run: Run) => run.step === "cancelled" && !run.hidden && !ports.runs.some(other => other !== run && other.id === run.id && !ended(other));
   const findIdle = (test: (run: Run) => boolean) => stopped() ? undefined : ports.runs.find(run => !busy.has(run) && test(run));
@@ -354,7 +373,7 @@ export function createCoordinator(ports: Ports) {
       }
     }).then(() => {
       if (turn || run.answer) wakeReplies();
-      return settleCancellation(run);
+      return run.step === "done" ? archiveCompletedSession(run) : settleCancellation(run);
     });
   }
 
@@ -413,13 +432,15 @@ export function createCoordinator(ports: Ports) {
       return true;
     },
     canReconfigure: () => !reloading && !busy.size && !settling.size && !accepting.size && ports.runs.every(run => ended(run) || run.step === "review"),
-    needsTick: () => !stopped() && ports.runs.some(run => canDispatch(run) || (run.step === "cancelling" && !busy.has(run) && !settling.has(run))),
+    needsTick: () => !stopped() && ports.runs.some(run => canDispatch(run) || canArchive(run) ||
+      (run.step === "cancelling" && !busy.has(run) && !settling.has(run))),
     wakeReplies,
     async tick() {
       if (stopped()) return;
       const operations = ports.runs.filter(run => run.step === "cancelling").map(settleCancellation);
       for (const run of [...ports.runs].sort((a, b) => a.since - b.since)) {
         if (canDispatch(run)) operations.push(dispatch(run));
+        else if (canArchive(run)) operations.push(archiveCompletedSession(run));
       }
       await Promise.all(operations);
     },

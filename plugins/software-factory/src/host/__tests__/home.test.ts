@@ -6,7 +6,7 @@ import type { HostPluginContext, RemoteContractImplementation } from "@manuelsel
 import { expect, test, vi } from "vitest";
 import { factoryContract } from "../../contract.js";
 import { discoverTarget, homePaths, repositoryId, selectCiWorkflow, type HomeSetup } from "../config.js";
-import { createFactoryPlugin } from "../index.js";
+import { createFactoryPlugin, type FactoryServices } from "../index.js";
 import { openStore } from "../state.js";
 
 vi.mock("../config.js", async importOriginal => ({
@@ -40,7 +40,7 @@ test("Home isolates same-ID runs and retains other repositories when a binding i
       const { config, binding } = await paths.runtime(setup);
       const store = await openStore(config.stateFile, binding);
       const revision = randomUUID();
-      store.runs.push({ id, title: name, ticket: `${name}-1`, since: 0, attempts: 0, step: done ? "done" : "approval", issue: done ? undefined : "approval", reviewId: revision,
+      store.runs.push({ id, title: name, ticket: `${name}-1`, since: 0, attempts: 0, step: done ? "done" : "approval", archivePending: done ? true : undefined, issue: done ? undefined : "approval", reviewId: revision,
         sessionId: `session-${name}`, sessionPath: join(directory, `${name}.jsonl`), worktree: join(directory, `work-${name}`), reviewerOwns: true, candidate: { sha: marker.repeat(40), base: "a".repeat(40) } });
       await store.save();
       return { setup, revision, repositoryId: repositoryId(repository) };
@@ -53,8 +53,9 @@ test("Home isolates same-ID runs and retains other repositories when a binding i
     await paths.save(repos.map(entry => entry.setup));
     const getSession = vi.fn((id: string) => Promise.resolve({ projectPath: alpha.setup.target.repository, status: "idle" as const,
       sessionPath: id === "reopened-alpha" ? join(directory, "alpha.jsonl") : undefined }));
+    const archiveSession = vi.fn<FactoryServices["archiveSession"]>().mockResolvedValue(undefined);
     const service = createFactoryPlugin({
-      getSession,
+      getSession, archiveSession,
       createSession: vi.fn(), openSavedSession: vi.fn(), runSessionTurn: vi.fn(),
       onSessionInput: () => () => {}, recordSessionNotice: vi.fn(),
     }, directory);
@@ -128,6 +129,10 @@ test("Home isolates same-ID runs and retains other repositories when a binding i
     const restored = (await rpc["home-board"]({})).repositories.find(repo => repo.repositoryId === delta.repositoryId);
     expect(restored?.board.recent[0]?.title).toBe("delta");
     expect(getSession).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    expect(archiveSession).toHaveBeenCalledExactlyOnceWith(join(directory, "delta.jsonl"), true);
   } finally {
     cleanup?.();
     vi.useRealTimers();
