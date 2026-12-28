@@ -43,7 +43,7 @@ test("returns a safe setup message for a missing explanation model without openi
   bridge.prepare.mockResolvedValueOnce({ ...prepared, batch: { ...frozen, model: " " } });
 
   await expect(handlers.prepare({ sessionId: "a" })).resolves.toEqual({
-    ok: false, message: "Set the explanation model in Follow-up Review settings or set PI_FOLLOW_UP_MODEL on the host.",
+    ok: false, message: "Set the explanation model in Session Insights settings or set PI_FOLLOW_UP_MODEL on the host.",
   });
   expect(bridge.submit).not.toHaveBeenCalled();
 });
@@ -54,7 +54,7 @@ test("only exposes known setup failures, not unexpected bridge errors", async ()
   bridge.prepare.mockRejectedValueOnce(new Error("secret and transcript"));
 
   await expect(handlers.prepare({ sessionId: "a" })).resolves.toEqual({
-    ok: false, message: "Configured Python is too old. Follow-up Review requires Python 3.10 or later.",
+    ok: false, message: "Configured Python is too old. Worktree review requires Python 3.10 or later.",
   });
   await expect(handlers.prepare({ sessionId: "a" })).resolves.toEqual({
     ok: false, message: "Unable to scan local sessions. Check the bridge path and host setup.",

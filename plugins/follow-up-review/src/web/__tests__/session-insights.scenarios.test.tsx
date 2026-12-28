@@ -1,0 +1,230 @@
+// @vitest-environment jsdom
+import { MantineProvider } from "@mantine/core";
+import type { PiClient } from "@manuelselch/pi-sdk";
+import type { PluginUIHost } from "@manuelselch/pi-sdk/plugins";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { reviewContract } from "../../contract.js";
+import type { InsightsHandlers } from "../../insights-contract.js";
+import { reviewPlugin } from "../index.js";
+
+const project = { id: "sample", label: "Sample project" };
+const worktree = { id: "tree", label: "Report worktree" };
+const session = { id: "session", label: "Report session" };
+const episode = { id: "episode", title: "Report revised", date: "2026-04-04", project, worktree, session, source: "file:///example.jsonl" };
+const evidence = [{ role: "user" as const, text: "Use the\n  exact original." }];
+const model = { provider: "Example provider", model: "review/model", rubric: "rubric-v1" };
+const id = "029a28ec-35dd-4791-9af0-383ceb8ddcdd";
+const running = { id, status: "running" as const, total: 1, completed: 0, failed: 0 };
+const counts = { available: true, message: null, eligible: 3, reviewed: 2, findings: 1, outcomes: [], patterns: [], job: null };
+const ok = <T,>(value: T) => ({ ok: true as const, value });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+class InsightsDriver {
+  private methods = {
+    local: vi.fn<InsightsHandlers["local"]>().mockResolvedValue(ok({ generatedAt: 0, ruleVersion: "1", projects: [project],
+      current: { start: "2026-04-01", end: "2026-04-30", daily: Array(30).fill(2) },
+      previous: { start: "2026-03-02", end: "2026-03-31", daily: Array(30).fill(1) }, today: { date: "2026-05-01", count: 4 },
+      replies: [{ action: "Reported a check", counts: [1, 0, 0, 3, 0] }],
+    })),
+    review: vi.fn<InsightsHandlers["review"]>().mockResolvedValue(ok(counts)),
+    prepare: vi.fn<InsightsHandlers["prepare"]>().mockResolvedValue(ok({ id, reused: 2, model, episodes: [{ ...episode, evidence }] })),
+    cancel: vi.fn<InsightsHandlers["cancel"]>().mockResolvedValue(ok(null)),
+    approve: vi.fn<InsightsHandlers["approve"]>().mockResolvedValue(ok(running)),
+    findings: vi.fn<InsightsHandlers["findings"]>().mockImplementation(async filters => ok({ count: 2, pageSize: 1,
+      items: [{ episode, model, outcome: "Missed requirement", pattern: "Missing scope" }],
+      options: { projects: [project], worktrees: filters.project ? [worktree] : [], sessions: filters.worktree ? [session] : [] },
+    })),
+    evidence: vi.fn<InsightsHandlers["evidence"]>().mockResolvedValue(ok(evidence)),
+  };
+  private legacyScan = vi.fn().mockResolvedValue({ ok: true, value: { jobId: null } });
+  private client = { plugin: (contract: unknown) => contract === reviewContract ? { prepare: this.legacyScan } : this.methods } as unknown as PiClient;
+  private host: PluginUIHost = {
+    connected: true, activeSessionId: session.id, sessions: [], request: invoke => invoke(this.client),
+    createSession: async () => { throw new Error("Unexpected navigation"); },
+    focusSession: vi.fn(), focusComposer: vi.fn(), openQuickSwitcher: vi.fn(),
+    useOverlayFocus: () => ({ returnFocus: false, onExitTransitionEnd: vi.fn() }),
+  };
+  private view?: ReturnType<typeof render>;
+
+  open(active = true) {
+    const ui = reviewPlugin.web!();
+    const [panel] = ui.contributions ?? [];
+    if (panel?.placement !== "side-panel" || panel.label !== "Session Insights" || ui.contributions?.length !== 1)
+      throw new Error("Expected a single Session Insights contribution");
+    const view = <MantineProvider env="test"><ui.Provider host={this.host}>
+      <panel.Component active={active} renderToolbar={actions => actions}
+        RefreshAction={({ label, onRefresh, disabled }) => <button aria-label={`Toolbar: ${label}`} onClick={onRefresh} disabled={disabled} />} />
+    </ui.Provider></MantineProvider>;
+    if (this.view) this.view.rerender(view);
+    else this.view = render(view);
+  }
+  reload() { this.view?.unmount(); this.view = undefined; this.open(); }
+  deferReview() {
+    const response = deferred<Awaited<ReturnType<InsightsHandlers["review"]>>>();
+    this.methods.review.mockReturnValueOnce(response.promise);
+    return response;
+  }
+  reportUnavailable() { this.methods.review.mockResolvedValue(ok({ ...counts, available: false, message: "Provider unavailable" })); }
+  reportRunning() { this.methods.review.mockResolvedValue(ok({ ...counts, job: running })); }
+  reportComplete() { this.methods.review.mockResolvedValue(ok({ ...counts, reviewed: 3, job: { ...running, status: "complete", completed: 1 } })); }
+  loseApprovalReply() { this.methods.approve.mockRejectedValueOnce(new Error("Disconnected")); }
+  async click(label: string) { await act(async () => { fireEvent.click(screen.getByRole("button", { name: label })); }); }
+  async filter(label: string, value: string) {
+    await act(async () => { fireEvent.click(screen.getByRole("combobox", { name: label })); });
+    await act(async () => { fireEvent.click(screen.getByRole("option", { name: value })); });
+  }
+  async tick(ms: number) { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); }
+  async finishReview(read: ReturnType<InsightsDriver["deferReview"]>) { await act(async () => { read.resolve(ok({ ...counts, job: running })); }); }
+  async shouldShowCounts() {
+    expect(await screen.findByText("60")).toBeTruthy();
+    expect(screen.getByText(/4 of 60 prompts matched/)).toBeTruthy();
+  }
+  async shouldShowCoverage(value: string) { expect(await screen.findByText(value)).toBeTruthy(); }
+  shouldShowConsent() {
+    const dialog = within(screen.getByRole("dialog", { name: "Review before sending" }));
+    expect(dialog.getByText(model.provider)).toBeTruthy();
+    expect(dialog.getByText(model.model)).toBeTruthy();
+    expect(dialog.getByText(model.rubric)).toBeTruthy();
+    expect(dialog.getByText(evidence[0]!.text, { normalizer: value => value }).textContent).toBe(evidence[0]!.text);
+    expect(this.methods.approve).not.toHaveBeenCalled();
+  }
+  shouldCancelWithoutSending() {
+    expect(this.methods.cancel).toHaveBeenCalledExactlyOnceWith({ id });
+    expect(this.methods.approve).not.toHaveBeenCalled();
+  }
+  shouldSendOnce() { expect(this.methods.approve).toHaveBeenCalledExactlyOnceWith({ id }); }
+  shouldNotOverlapReads() { expect(this.methods.review).toHaveBeenCalledTimes(2); }
+  async shouldShowRunning() { expect(await screen.findByText(/Reviewing episodes/)).toBeTruthy(); }
+  async shouldShowFindingsPage() {
+    expect(await screen.findByRole("heading", { name: "Findings" })).toBeTruthy();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(this.methods.evidence).not.toHaveBeenCalled();
+  }
+  shouldUseCascadingFilters() {
+    expect(this.methods.findings).toHaveBeenLastCalledWith({ project: project.id, worktree: worktree.id, session: session.id, page: 1 });
+  }
+  shouldUseNextPage() { expect(this.methods.findings).toHaveBeenLastCalledWith({ project: project.id, worktree: worktree.id, session: session.id, page: 2 }); }
+  shouldShowEvidence() {
+    expect(this.methods.evidence).toHaveBeenCalledExactlyOnceWith({ id: episode.id });
+    expect(screen.getByText(evidence[0]!.text, { normalizer: value => value })).toBeTruthy();
+  }
+  shouldScanActiveWorktree() { expect(this.legacyScan).toHaveBeenCalledExactlyOnceWith({ sessionId: session.id }); }
+}
+
+vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value: vi.fn() });
+vi.stubGlobal("matchMedia", (media: string) => ({
+  matches: false, media, addListener: vi.fn(), removeListener: vi.fn(),
+  addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
+}));
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+let app: InsightsDriver;
+beforeEach(() => { app = new InsightsDriver(); });
+
+test("local counts are shown while saved episode status is still pending", async () => {
+  app.deferReview();
+  app.open();
+
+  await app.shouldShowCounts();
+});
+
+test("an unavailable provider preserves local counts and saved episode coverage", async () => {
+  app.reportUnavailable();
+  app.open();
+
+  await app.shouldShowCounts();
+  await app.shouldShowCoverage("2/3");
+  await app.shouldShowCoverage("Provider unavailable");
+});
+
+test("closing consent discards the exact prepared evidence without sending a review", async () => {
+  app.open();
+  await app.shouldShowCoverage("2/3");
+
+  await app.click("Review new episodes");
+  app.shouldShowConsent();
+
+  await app.click("Close consent");
+  app.shouldCancelWithoutSending();
+});
+
+test("switching tabs with consent open discards it without sending", async () => {
+  app.open();
+  await app.shouldShowCoverage("2/3");
+  await app.click("Review new episodes");
+
+  app.open(false);
+
+  app.shouldCancelWithoutSending();
+});
+
+test("approval is not resent and durable work is recovered after reload", async () => {
+  app.open();
+  await app.shouldShowCoverage("2/3");
+  app.reportRunning();
+  app.loseApprovalReply();
+
+  await app.click("Review new episodes");
+  await app.click("Approve review");
+  app.open(false);
+  app.reload();
+
+  await app.shouldShowRunning();
+  app.shouldSendOnce();
+});
+
+test("review polling waits for the previous read and refreshes saved counts off tab", async () => {
+  vi.useFakeTimers();
+  app.open();
+  await app.tick(0);
+  const read = app.deferReview();
+
+  await app.click("Review new episodes");
+  await app.click("Approve review");
+  app.open(false);
+  await app.tick(7000);
+  app.shouldNotOverlapReads();
+
+  await app.finishReview(read);
+  app.reportComplete();
+  await app.tick(7000);
+  app.open();
+  await app.tick(0);
+  expect(screen.getByText("3/3")).toBeTruthy();
+  app.shouldSendOnce();
+});
+
+test("browse stays in the panel with cascading filters, pagination, and on-demand evidence", async () => {
+  app.open();
+  await app.shouldShowCoverage("2/3");
+
+  await app.click("Browse findings (1)");
+  await app.shouldShowFindingsPage();
+  await app.filter("Project", project.label);
+  await app.filter("Worktree", worktree.label);
+  await app.filter("Session", session.label);
+  app.shouldUseCascadingFilters();
+
+  await app.click("2");
+  app.shouldUseNextPage();
+  await app.click("Show evidence for Report revised");
+  app.shouldShowEvidence();
+
+  await app.click("Back to overview");
+  await app.shouldShowCounts();
+});
+
+test("the legacy toolbar still scans the active worktree from its review context", async () => {
+  app.open();
+
+  await app.click("Worktree review");
+  await app.click("Toolbar: Scan worktree");
+
+  app.shouldScanActiveWorktree();
+});

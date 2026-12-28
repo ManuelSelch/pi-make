@@ -1,0 +1,8 @@
+# Session Insights implementation notes
+
+- **Placement:** One Pi Make panel tab called Session Insights. Update the display label without changing plugin identity or existing settings. Keep the legacy scan accessible from a dashboard action, not an inner tab. Keep findings counts in the overview and load the drill-down separately with paginated results and stable project, worktree, and session IDs.
+
+- **Local analytics:** Reuse Activity’s scope, calendar, and fork-deduplication behavior. Add explicit two-period aggregation rather than subtracting two current `30d` snapshots; the Activity RPC is anchored to now. Prompt intent needs on-host text access and a versioned classifier, separate from the existing content-free Activity response.
+- **Episode review:** Preserve the existing worktree review route. Its batch bridge returns only top-ranked explanation cards; those are not full episode results. Reuse its excerpt discovery and the validated single-packet Jev adapter for the new path, with stable source identities and a preview of the exact evidence before approval.
+- **Background jobs:** After the shared interfaces are settled, separate analytics, job orchestration/storage, and dashboard integration into focused worktree tasks. Keep the durable store host-owned and outside the checkout; test the job/store boundary with a fake provider before verifying real submissions.
+- **Recovery:** Save each completed verdict independently and reuse it across ranges. Keep frozen outgoing excerpts in memory, not in the durable store. An interrupted or changed episode needs a fresh preview and approval before any resend.

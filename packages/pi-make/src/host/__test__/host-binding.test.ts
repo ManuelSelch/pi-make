@@ -48,6 +48,7 @@ describe("server host binding", () => {
       expect.objectContaining({ id: "diff-viewer", version: 3 }),
       expect.objectContaining({ id: "token-usage", version: 1 }),
       expect.objectContaining({ id: "follow-up-review", version: 2 }),
+      expect.objectContaining({ id: "follow-up-review.insights", version: 1 }),
       expect.objectContaining({ id: "file-viewer", version: 1 }),
       expect.objectContaining({ id: "attachments", version: 1 }),
       expect.objectContaining({ id: "worktrees", version: 2 }),

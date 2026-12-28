@@ -1,17 +1,22 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, Loader, Stack, Text } from "@mantine/core";
 import type { PluginSidePanelProps, PluginUIHost } from "@manuelselch/pi-sdk/plugins";
 import { reviewContract, type Card, type Preview } from "../contract.js";
 import { ConsentDialog } from "./ConsentDialog.js";
 import { ReviewQueue } from "./ReviewQueue.js";
 
-interface Props { host: PluginUIHost; sessionId: string; toolbar: PluginSidePanelProps<ReactNode> }
+interface Props { host: PluginUIHost; sessionId: string; toolbar: PluginSidePanelProps<ReactNode>; consentStackId?: string }
 const waiting = "The review batch status is unavailable. Reconnect before scanning again.";
 
-export function ReviewContainer({ host, sessionId, toolbar }: Props) {
+export function ReviewContainer({ host, sessionId, toolbar, consentStackId }: Props) {
   const { request, connected } = host;
+  const active = toolbar.active !== false;
   const [preview, setPreview] = useState<Preview | null>(null);
-  const focus = host.useOverlayFocus(preview !== null);
+  const prepared = useRef<Preview | null>(null);
+  const approving = useRef(false);
+  const visible = useRef(active);
+  visible.current = active;
+  const focus = host.useOverlayFocus(active && preview !== null);
   const [cards, setCards] = useState<Card[] | null>(null);
   const [resultId, setResultId] = useState<string>();
   const [jobId, setJob] = useState<string | null>(null);
@@ -21,14 +26,34 @@ export function ReviewContainer({ host, sessionId, toolbar }: Props) {
   const latest = useRef(request);
   latest.current = request;
   const epoch = useRef(0);
+  const invalidate = useCallback(() => { epoch.current++; }, []);
+  const cancelBatch = useCallback((batch: Preview) => {
+    if (!batch.jobId) return;
+    const jobId = batch.jobId;
+    void latest.current(client => client.plugin(reviewContract).cancel({ sessionId, jobId })).catch(() => undefined);
+  }, [sessionId]);
+  const dismissPreview = useCallback(() => {
+    if (prepared.current) cancelBatch(prepared.current);
+    prepared.current = null;
+    setPreview(null);
+    setError("");
+  }, [cancelBatch]);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      epoch.current = epoch.current + 1;
+      invalidate();
+      if (prepared.current && !approving.current) cancelBatch(prepared.current);
+      prepared.current = null;
     };
-  }, []);
+  }, [cancelBatch, invalidate]);
+
+  useEffect(() => {
+    if (active) return;
+    invalidate();
+    if (!approving.current) dismissPreview();
+  }, [active, dismissPreview, invalidate]);
 
   useEffect(() => {
     if (!jobId || !connected) return;
@@ -55,45 +80,52 @@ export function ReviewContainer({ host, sessionId, toolbar }: Props) {
     return () => { active = false; clearTimeout(timer); };
   }, [jobId, connected, sessionId]);
 
-  function cancelBatch(batch: Preview) {
-    if (!batch.jobId) return;
-    const jobId = batch.jobId;
-    void latest.current(client => client.plugin(reviewContract).cancel({ sessionId, jobId })).catch(() => undefined);
-  }
-
   async function scan() {
-    if (busy || jobId || preview || !connected) return;
+    if (!active || busy || jobId || preview || !connected) return;
     setError("");
     setBusy("scan");
     const revision = ++epoch.current;
     try {
       const response = await request(client => client.plugin(reviewContract).prepare({ sessionId }));
-      if (!mounted.current || revision !== epoch.current) {
+      if (!mounted.current || !visible.current || revision !== epoch.current) {
         if (response.ok) cancelBatch(response.value);
         return;
       }
       if (!response.ok) { setError(response.message); return; }
-      if (response.value.jobId) setPreview(response.value);
-      else setCards([]);
+      if (response.value.jobId) {
+        prepared.current = response.value;
+        setPreview(response.value);
+      } else setCards([]);
     } catch { if (mounted.current && revision === epoch.current) setError("Unable to scan local session history."); }
-    finally { if (mounted.current && revision === epoch.current) setBusy(null); }
+    finally { if (mounted.current) setBusy(null); }
   }
 
   async function approve() {
-    if (!preview?.jobId || busy || !connected) return;
+    if (!active || !preview?.jobId || busy || !connected) return;
     const id = preview.jobId;
+    approving.current = true;
     setBusy("approve");
     setError("");
     try {
       const response = await request(client => client.plugin(reviewContract).approve({ sessionId, jobId: id }));
+      if (!response.ok) {
+        if (!mounted.current) cancelBatch(preview);
+        else if (!visible.current) dismissPreview();
+        else setError(response.message);
+        return;
+      }
       if (!mounted.current) return;
-      if (!response.ok) { setError(response.message); return; }
+      prepared.current = null;
       setPreview(null);
       setJob(id);
     } catch {
       // The server might have accepted approval before disconnecting. Poll the same job; do not retry the send.
+      prepared.current = null;
       if (mounted.current) { setPreview(null); setJob(id); setError(waiting); }
-    } finally { if (mounted.current) setBusy(null); }
+    } finally {
+      approving.current = false;
+      if (mounted.current) setBusy(null);
+    }
   }
 
   return <>
@@ -109,9 +141,9 @@ export function ReviewContainer({ host, sessionId, toolbar }: Props) {
             onClick={() => { void scan(); }}>Scan worktree</Button>
         </Stack>}
     </Stack>
-    <ConsentDialog preview={preview} busy={busy === "approve"} connected={connected} error={error}
+    <ConsentDialog preview={active ? preview : null} stackId={consentStackId} busy={busy === "approve"} connected={connected} error={error}
       onExit={focus.onExitTransitionEnd} onApprove={() => { void approve(); }} onCancel={() => {
-        if (preview && busy !== "approve") { cancelBatch(preview); setPreview(null); setError(""); }
+        if (!approving.current) dismissPreview();
       }} />
   </>;
 }

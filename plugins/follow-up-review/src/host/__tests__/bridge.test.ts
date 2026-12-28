@@ -11,8 +11,8 @@ const reviewBatch = { ...batch, eligible: 1, cases: [{ id: "1", evidence: [{ kin
 const { access, execFile, stat, end } = vi.hoisted(() => ({
   access: vi.fn(), execFile: vi.fn(), stat: vi.fn(), end: vi.fn(),
 }));
-vi.mock("node:child_process", () => ({ execFile }));
-vi.mock("node:fs/promises", () => ({ access, stat }));
+vi.mock("node:child_process", async importOriginal => ({ ...await importOriginal<typeof import("node:child_process")>(), execFile }));
+vi.mock("node:fs/promises", async importOriginal => ({ ...await importOriginal<typeof import("node:fs/promises")>(), access, stat }));
 
 let signal: AbortSignal;
 beforeEach(() => {
@@ -108,7 +108,7 @@ test("rejects an old explicit Python without falling back", async () => {
   vi.stubEnv("PI_FOLLOW_UP_REVIEW_PYTHON", "/trusted/bin/python3");
   probe("/trusted/bin/python3", "Python 3.9.9");
 
-  await expect(createLocalBridge().prepare("/sample", signal)).rejects.toThrow("Configured Python is too old. Follow-up Review requires Python 3.10 or later.");
+  await expect(createLocalBridge().prepare("/sample", signal)).rejects.toThrow("Configured Python is too old. Worktree review requires Python 3.10 or later.");
   expect(execFile).toHaveBeenCalledTimes(1);
 });
 

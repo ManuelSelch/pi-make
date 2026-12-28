@@ -17,7 +17,7 @@ const setupMessages = {
   bridgeMissing: "The local review bridge is missing or unreadable. Check the host setup.",
   pythonPath: "Expected an absolute Python path.",
   pythonUnavailable: "Configured Python could not be run. Check PI_FOLLOW_UP_REVIEW_PYTHON on the host.",
-  pythonTooOld: "Configured Python is too old. Follow-up Review requires Python 3.10 or later.",
+  pythonTooOld: "Configured Python is too old. Worktree review requires Python 3.10 or later.",
   pythonNotFound: "No Python 3.10 or later was found in the trusted locations. Install it or set PI_FOLLOW_UP_REVIEW_PYTHON on the host.",
 } as const;
 export class ReviewSetupError extends Error {

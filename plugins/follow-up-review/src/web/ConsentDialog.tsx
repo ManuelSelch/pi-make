@@ -2,15 +2,15 @@ import { Accordion, Button, Group, Modal, Stack, Text } from "@mantine/core";
 import type { Preview } from "../contract.js";
 
 interface Props {
-  preview: Preview | null; busy: boolean; connected: boolean; error: string;
+  preview: Preview | null; busy: boolean; connected: boolean; error: string; stackId?: string;
   onApprove: () => void; onCancel: () => void; onExit: () => void;
 }
 
-export function ConsentDialog({ preview, busy, connected, error, onApprove, onCancel, onExit }: Props) {
+export function ConsentDialog({ preview, busy, connected, error, stackId, onApprove, onCancel, onExit }: Props) {
   const batch = preview?.batch;
   const local = batch?.cases.length ?? 0;
   const excerpts = batch?.cases.reduce((count, item) => count + item.jevPacket.length, 0) ?? 0;
-  return <Modal opened={!!batch} onClose={onCancel} title="Approve the review batch" centered size="lg"
+  return <Modal opened={!!batch} onClose={onCancel} stackId={stackId} title="Approve the review batch" centered size="lg"
     returnFocus={false} onExitTransitionEnd={onExit}
     closeOnClickOutside={!busy} closeOnEscape={!busy} withCloseButton={!busy}>
     {batch && <Stack gap="sm">

@@ -1,0 +1,182 @@
+import { execFileSync } from "node:child_process";
+import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { delimiter, dirname, join } from "node:path";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { insightsContract } from "../../insights-contract.js";
+import { createInsightsSource } from "../insights-local.js";
+
+const at = (month: number, day: number, hours = 12) => new Date(2026, month - 1, day, hours).valueOf();
+const now = at(5, 1);
+const msg = (id: string, parentId: string | null, role: string, content: unknown, timestamp: unknown = at(4, 12)) =>
+  ({ type: "message", id, parentId, timestamp: at(4, 2), message: { role, content, timestamp } });
+let root: string;
+let agentDir: string;
+let cwd: string;
+
+beforeEach(async () => {
+  root = await mkdtemp(join(process.cwd(), ".insights-test-"));
+  agentDir = join(root, "agent");
+  cwd = join(root, "sample project");
+  await mkdir(cwd);
+  vi.stubEnv("PI_CODING_AGENT_SESSION_DIR", "");
+  vi.stubEnv("PI_STATS_SESSION_DIRS", "");
+});
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await rm(root, { recursive: true, force: true });
+});
+
+async function session(file: string, id: string, entries: unknown[], workingDir = cwd, parentSession?: string) {
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, [JSON.stringify({ type: "session", id, cwd: workingDir, parentSession }), ...entries.map(entry => JSON.stringify(entry)), "{partial"].join("\n"));
+}
+const standard = (name: string) => join(agentDir, "sessions", name + ".jsonl");
+const local = (clock = () => now) => createInsightsSource({ agentDir, clock });
+const sum = (items: number[]) => items.reduce((total, item) => total + item, 0);
+const git = (directory: string, ...args: string[]) => execFileSync("git", ["-C", directory, ...args], { stdio: "pipe" });
+
+test("counts recorded user messages in two complete local calendar windows and today to now", async () => {
+  await session(standard("calendar"), "dates", [
+    msg("too-old", null, "user", "Old", at(3, 1, 23)),
+    msg("p-start", null, "user", [], at(3, 2, 0)),
+    msg("dst-day", null, "user", "DST", at(3, 8, 23)),
+    msg("p-end", null, "user", "Previous", new Date(at(3, 31, 23)).toISOString()),
+    msg("c-start", null, "user", "Image", at(4, 1, 0)),
+    msg("c-end", null, "user", "Current", at(4, 30, 23)),
+    msg("today", null, "user", "Today", at(5, 1, 0)),
+    msg("future", null, "user", "Future", now + 1),
+    msg("assistant", null, "assistant", "Looks like a request", now),
+    { ...msg("bad-date", null, "user", "No valid timestamp", "invalid"), timestamp: null },
+    msg("entry-date", null, "user", "Entry fallback", "invalid"),
+  ]);
+
+  const { overview, episodes } = await local().scan(null);
+
+  expect(overview.current).toMatchObject({ start: "2026-04-01", end: "2026-04-30" });
+  expect(overview.previous).toMatchObject({ start: "2026-03-02", end: "2026-03-31" });
+  expect(overview.previous.daily).toHaveLength(30);
+  expect([overview.previous.daily[0], overview.previous.daily[6], overview.previous.daily[29], sum(overview.previous.daily)]).toEqual([1, 1, 1, 3]);
+  expect([overview.current.daily[0], overview.current.daily[1], overview.current.daily[29], sum(overview.current.daily)]).toEqual([1, 1, 1, 3]);
+  expect(overview.today).toEqual({ date: "2026-05-01", count: 1 });
+  expect(episodes).toEqual([]);
+  expect(insightsContract.methods.local.output.parse({ ok: true, value: overview })).toEqual({ ok: true, value: overview });
+});
+
+test("merges linked Git worktrees and scopes before deduplicating copied history", async () => {
+  git(cwd, "init", "-q");
+  git(cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "--allow-empty", "-qm", "fixture");
+  const worktree = join(root, "linked");
+  git(cwd, "worktree", "add", "--detach", worktree);
+  const nested = join(worktree, "nested");
+  await mkdir(nested);
+  const missing = join(root, ".worktrees", "old-project", "removed-branch", "src");
+  const shared = [msg("ask", null, "user", "Add a heading"), msg("answer", "ask", "assistant", "Implemented the heading."), msg("reply", "answer", "user", "Looks good")];
+  await session(standard("z original"), "main", shared);
+  await session(standard("a linked"), "linked", [...shared, msg("next", "answer", "user", "Could you move it above the report?")], nested, standard("z original"));
+  await session(standard("b historical"), "historical", shared, missing, standard("z original"));
+  const source = local();
+
+  const all = await source.scan(null);
+  const project = all.overview.projects.find(item => item.label === "sample project")!;
+  const historical = all.overview.projects.find(item => item.label === "old-project")!;
+  const scoped = await source.scan(project.id);
+  const deleted = await source.scan(historical.id);
+
+  expect(all.overview.projects).toHaveLength(2);
+  expect(all.overview.projects).toEqual(scoped.overview.projects);
+  expect([sum(all.overview.current.daily), sum(scoped.overview.current.daily), sum(deleted.overview.current.daily)]).toEqual([3, 3, 2]);
+  expect(scoped.overview.replies[1]?.counts).toEqual([1, 0, 1, 0, 0]);
+  expect(scoped.episodes).toHaveLength(2);
+  const main = scoped.episodes.find(item => item.session.id === "main")!;
+  const linked = scoped.episodes.find(item => item.session.id === "linked")!;
+  expect(main.worktree.label).toBe("sample project");
+  expect(linked.worktree.label).toBe("linked");
+  expect(main.worktree.id).not.toBe(linked.worktree.id);
+  expect(deleted.episodes[0]?.id).toBe(main.id);
+  expect(deleted.episodes[0]?.project).toEqual(historical);
+  expect(deleted.episodes[0]?.worktree.label).toBe("removed-branch");
+  expect(main.source).toMatch(/z%20original\.jsonl#L4$/);
+  expect(sum((await source.scan("unknown")).overview.current.daily)).toBe(0);
+
+  await rm(standard("z original"));
+  const surviving = await source.scan(project.id);
+
+  expect(surviving.episodes.map(episode => episode.id)).toEqual(scoped.episodes.map(episode => episode.id));
+  expect(surviving.episodes.find(episode => episode.id === main.id)?.session.id).toBe("linked");
+});
+
+test("uses only actual intervening ancestry and emits bounded evidence ending at the observed reply", async () => {
+  const text = "Use only fixtures. " + "x".repeat(2_000);
+  const extraRows = Array.from({ length: 6 }, (_, index) => msg(`extra-${index}`, index ? `extra-${index - 1}` : "proposal", "assistant", "A background note"));
+  await session(standard("branched"), "branch", [
+    msg("ask", null, "user", [{ type: "text", text }, { type: "image", data: "PRIVATE_IMAGE" }]),
+    msg("proposal", "ask", "assistant", [{ type: "thinking", thinking: "PRIVATE_THOUGHT" }, { type: "text", text: "Plan:\n1. Read the fixtures." }]),
+    msg("incidental", "ask", "assistant", "That is helpful background."),
+    msg("no-match", "incidental", "user", "That still does not work"),
+    msg("approve", "proposal", "user", "Yes, go ahead"),
+    msg("check-call", "approve", "assistant", [{ type: "toolCall", id: "call", name: "bash", arguments: { command: "npm test", secret: "PRIVATE_ARGUMENT" } }]),
+    { type: "custom", id: "annotation", parentId: "check-call" },
+    { ...msg("result", "annotation", "toolResult", "Failure: fixture not found"), message: { role: "toolResult", content: [{ type: "text", text: "Failure: fixture not found" }], toolCallId: "call", toolName: "bash" } },
+    msg("problem", "result", "user", "The setup is still broken"),
+    msg("orphan", "missing", "user", "Why did you do that?"),
+    msg("next-day", "proposal", "user", "Why?", at(5, 1)),
+    msg("prior-day", "proposal", "user", "Why?", at(3, 31)),
+    msg("question", "proposal", "user", "Why does it use fixtures?"),
+    ...extraRows,
+    msg("unclear", "extra-5", "user", "The window is blue."),
+    msg("unverified", "ask", "assistant", "Verification: not run"),
+    msg("unverified-reply", "unverified", "user", "This is broken."),
+    { ...msg("other-result", "incidental", "toolResult", "Failure: fixture not found"), message: { role: "toolResult", content: "An unrelated result", toolCallId: "call", toolName: "bash" } },
+    msg("other-reply", "other-result", "user", "This is broken."),
+  ]);
+
+  const { overview, episodes } = await local().scan(null);
+
+  expect(overview.replies.map(row => row.counts)).toEqual([[1, 1, 0, 0, 1], [0, 0, 0, 0, 0], [0, 0, 0, 1, 0]]);
+  expect(episodes).toHaveLength(4);
+  const problem = episodes.find(episode => episode.evidence.at(-1)?.text === "The setup is still broken");
+  expect(problem?.evidence).toEqual([
+    { role: "user", text: "Yes, go ahead" },
+    { role: "assistant", text: "Called bash" },
+    { role: "toolResult", text: "Failure: fixture not found" },
+    { role: "user", text: "The setup is still broken" },
+  ]);
+  expect(episodes.every(episode => episode.evidence[0]?.role === "user" && episode.evidence.at(-1)?.role === "user")).toBe(true);
+  expect(JSON.stringify({ overview, episodes })).not.toMatch(/PRIVATE_|That still does not work|That is helpful background/);
+  expect(episodes.some(episode => episode.evidence[0]?.text.length === 960)).toBe(true);
+  const unclear = episodes.find(episode => episode.evidence.at(-1)?.text === "The window is blue.");
+  expect(unclear?.evidence).toHaveLength(7);
+  expect(unclear?.evidence[1]?.text).toBe("Plan:\n1. Read the fixtures.");
+  expect(insightsContract.methods.prepare.output.parse({ ok: true, value: { id: null, reused: 0, model: null, episodes } })).toBeDefined();
+});
+
+test("scans Activity roots once, ignores artifacts and reuses the source across refresh and rollover", async () => {
+  const extra = join(root, "extra");
+  const child = join(root, "child");
+  const override = join(root, "override");
+  vi.stubEnv("PI_STATS_SESSION_DIRS", [extra, override].join(delimiter));
+  vi.stubEnv("PI_CODING_AGENT_SESSION_DIR", override);
+  await session(standard("standard"), "standard", [msg("standard", null, "user", "Today", now), msg("rewind", null, "user", "Older", at(2, 28))]);
+  await session(join(extra, "nested", "extra.jsonl"), "extra", [msg("extra", null, "user", "Extra")]);
+  await session(join(child, "run-1", "session.jsonl"), "subagent", [msg("subagent", null, "user", "Child")]);
+  await session(join(override, "override.jsonl"), "override", [msg("override", null, "user", "Override")]);
+  await session(standard("subagent-artifacts/skip"), "artifact", [msg("skip", null, "user", "Do not count")]);
+  await writeFile(join(agentDir, "settings.json"), JSON.stringify({ subagents: { defaultSessionDir: child } }));
+  let time = now;
+  const source = local(() => time);
+
+  const [first, concurrent] = await Promise.all([source.scan(null), source.scan(null, true)]);
+  expect(first).toEqual(concurrent);
+  expect([sum(first.overview.current.daily), first.overview.today.count]).toEqual([3, 1]);
+
+  time = at(5, 2);
+  await rm(join(override, "override.jsonl"));
+  await session(join(extra, "nested", "extra.jsonl"), "extra", [msg("extra", null, "user", "Extra"), msg("new", "extra", "user", "New")]);
+  const updated = await source.scan(null);
+
+  expect([sum(updated.overview.current.daily), updated.overview.today.count, updated.overview.current.daily[29]]).toEqual([4, 0, 1]);
+  expect(await source.scan(null, true)).toEqual(updated);
+
+  time = at(4, 29);
+  expect((await source.scan(null)).overview.previous.daily[0]).toBe(1);
+});
