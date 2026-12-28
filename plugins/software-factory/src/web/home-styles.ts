@@ -19,7 +19,7 @@ export const homeStyles = `
 .sf-map-scroll { --sf-forward:var(--mantine-color-gray-6); --sf-back:var(--mantine-color-orange-7); --sf-selected:var(--mantine-color-blue-6); overflow-x:auto; background:var(--mantine-color-body); border-top:1px solid var(--mantine-color-default-border); border-radius:0 0 11px 11px; }
 [data-mantine-color-scheme=dark] .sf-map-scroll { --sf-forward:var(--mantine-color-dark-2); --sf-back:var(--mantine-color-orange-4); --sf-selected:var(--mantine-color-blue-4); }
 .sf-map-scroll:focus-visible { outline:2px solid var(--sf-selected); outline-offset:-2px; }
-.sf-map { position:relative; min-width:720px; margin-inline:auto; }
+.sf-map { position:relative; min-width:960px; margin-inline:auto; }
 .sf-map svg { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
 .sf-map svg text { fill:var(--mantine-color-dimmed); font-size:13px; }
 .sf-edge { fill:none; stroke-width:1.75; stroke-linecap:round; }

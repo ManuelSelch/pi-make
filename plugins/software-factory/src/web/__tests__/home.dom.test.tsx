@@ -30,11 +30,11 @@ test("counts runs on one graph and filters the lists without changing the map", 
   alpha.board.queue.push({ ...run, id: "queued", title: "Queued task" });
   alpha.board.recent.push({ ...run, id: "done", outcome: "done", title: "Finished task" });
   render(<MantineProvider env="test"><FactoryHomeBoard snapshot={{ status: "ready", repositories: [alpha] }}
-    openReview={vi.fn()} openSession={vi.fn()} reloadQueue={vi.fn()} retryChecks={vi.fn()}/></MantineProvider>);
+    approveRun={vi.fn()} setPaused={vi.fn()} recheckCi={vi.fn()} openSession={vi.fn()} reloadQueue={vi.fn()} retryChecks={vi.fn()}/></MantineProvider>);
 
   const graph = screen.getByRole("region", { name: "Factory map" });
   expect(graph.tabIndex).toBe(0);
-  const syncButton = within(graph).getByRole("button", { name: "Filter by Sync branch (1 run)" });
+  const syncButton = within(graph).getByRole("button", { name: "Filter by Sync with main (1 run)" });
   expect(within(graph).queryByText("TASK-2")).toBeNull();
   expect(screen.getByRole("region", { name: "Queued" })).toBeDefined();
   expect(screen.queryByRole("region", { name: "Run history" })).toBeNull();
@@ -57,12 +57,12 @@ test("counts runs on one graph and filters the lists without changing the map", 
 });
 
 test("opens the owning session and retains retries and replies without a session link", async () => {
-  const question = { ...run, id: "question", ticket: "ASK", issue: "question", phase: "Implementing", sessionPath: "/saved/session" } as const;
+  const question = { ...run, id: "question", ticket: "ASK", issue: "question", phase: "Working", sessionPath: "/saved/session" } as const;
   const retryRun = { ...run, id: "retry", ticket: "RETRY", issue: "review", phase: "Local checks", canRetryChecks: true } as const;
-  const alpha = repo("alpha", [question, retryRun, { ...run, id: "reply", ticket: "REPLY", phase: "Implementing", issue: undefined, replyQueued: true }]);
+  const alpha = repo("alpha", [question, retryRun, { ...run, id: "reply", ticket: "REPLY", phase: "Working", issue: undefined, replyQueued: true }]);
   const openSession = vi.fn(), retryChecks = vi.fn(async () => false);
   render(<MantineProvider env="test"><FactoryHomeBoard snapshot={{ status: "ready", repositories: [alpha] }}
-    openReview={vi.fn()} openSession={openSession} reloadQueue={vi.fn()} retryChecks={retryChecks}/></MantineProvider>);
+    approveRun={vi.fn()} setPaused={vi.fn()} recheckCi={vi.fn()} openSession={openSession} reloadQueue={vi.fn()} retryChecks={retryChecks}/></MantineProvider>);
   fireEvent.click(screen.getByRole("button", { name: "Open session to answer: ASK" }));
   expect(openSession).toHaveBeenCalledWith(question);
   fireEvent.click(screen.getByRole("button", { name: "Retry local checks: RETRY" }));
@@ -92,7 +92,7 @@ test("claims only reachable active sessions from ready repositories", () => {
 test("reloads only the selected repository and shows a retryable failure", async () => {
   const reloadQueue = vi.fn(async () => false);
   render(<MantineProvider env="test"><FactoryHomeBoard snapshot={{ status: "ready", repositories: [repo("alpha", []), repo("beta", [])] }}
-    openReview={vi.fn()} openSession={vi.fn()} retryChecks={vi.fn()} reloadQueue={reloadQueue}/></MantineProvider>);
+    approveRun={vi.fn()} setPaused={vi.fn()} recheckCi={vi.fn()} openSession={vi.fn()} retryChecks={vi.fn()} reloadQueue={reloadQueue}/></MantineProvider>);
 
   const reload = screen.getByRole<HTMLButtonElement>("button", { name: "Reload Factory queue" });
   expect(reload.disabled).toBe(true);
@@ -106,23 +106,50 @@ test("reloads only the selected repository and shows a retryable failure", async
   expect(reload.disabled).toBe(false);
 });
 
-test("shows branches only on affected runs and scopes review from Home", () => {
-  const openReview = vi.fn();
-  const alpha = repo("alpha", [run]);
-  const beta = repo("beta", [{ ...run, phase: "Implementing", issue: "ci", returnedFrom: "CI on main" }]);
-  const gamma = repo("gamma", [run], "unavailable");
-  render(<MantineProvider env="test"><FactoryHomeBoard snapshot={{ status: "ready", repositories: [beta, alpha, gamma] }} openReview={openReview} openSession={vi.fn()} reloadQueue={vi.fn()} retryChecks={vi.fn()}/></MantineProvider>);
+test("Home directs approvals to a reachable session and otherwise approves only the scoped revision", async () => {
+  const approvalRevision = "9dad8a0d-712a-4a14-9fde-4deb9d5a91af";
+  const approveRun = vi.fn().mockResolvedValue(false);
+  const openSession = vi.fn();
+  const linked = { ...run, id: "linked", ticket: "LINKED", approvalRevision, sessionPath: "/saved/session" };
+  const alpha = repo("alpha", [{ ...run, approvalRevision }, linked]);
+  const beta = repo("beta", [{ ...run, phase: "Working", issue: "ci", returnedFrom: "CI on main" }]);
+  const gamma = repo("gamma", [{ ...run, approvalRevision }], "unavailable");
+  render(<MantineProvider env="test"><FactoryHomeBoard snapshot={{ status: "ready", repositories: [beta, alpha, gamma] }} approveRun={approveRun} setPaused={vi.fn()} recheckCi={vi.fn()} openSession={openSession} reloadQueue={vi.fn()} retryChecks={vi.fn()}/></MantineProvider>);
 
   const lanes = screen.getAllByRole("article");
-  expect(lanes.map(lane => lane.getAttribute("aria-label"))).toEqual(["example/alpha TASK-1", "example/gamma TASK-1", "example/beta TASK-1"]);
-  expect(within(lanes[2]!).getByText("Fixing CI failure")).toBeDefined();
-  expect(within(lanes[0]!).queryByText("Fixing CI failure")).toBeNull();
+  expect(lanes.map(lane => lane.getAttribute("aria-label"))).toEqual(["example/alpha TASK-1", "example/alpha LINKED", "example/gamma TASK-1", "example/beta TASK-1"]);
+  expect(within(lanes[3]!).getByText("Fixing main CI failure")).toBeDefined();
+  expect(within(lanes[0]!).queryByText("Fixing main CI failure")).toBeNull();
   expect(screen.getByText("example/gamma is unavailable.")).toBeDefined();
-  fireEvent.click(screen.getByRole("button", { name: "Review changes: TASK-1" }));
-  expect(openReview).toHaveBeenCalledWith(alpha, run);
+  expect(within(lanes[2]!).queryByRole("button", { name: /^Approve run/ })).toBeNull();
+  expect(within(lanes[1]!).queryByRole("button", { name: /^Approve run/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open session: LINKED" }));
+  expect(openSession).toHaveBeenCalledWith(linked);
+  fireEvent.click(screen.getByRole("button", { name: "Approve run: TASK-1" }));
+  expect(approveRun).toHaveBeenCalledExactlyOnceWith(alpha, run.id, approvalRevision);
+  expect(await screen.findByText("Could not approve this run.")).toBeDefined();
 
   fireEvent.click(screen.getByRole("combobox", { name: "Repository" }));
   fireEvent.click(screen.getByRole("option", { name: "example/beta" }));
   expect(screen.getByRole("article", { name: "example/beta TASK-1" })).toBeDefined();
   expect(screen.queryByRole("article", { name: "example/alpha TASK-1" })).toBeNull();
+});
+
+test("maps branch CI separately from CI on main and offers recheck without a session link", async () => {
+  const recheckCi = vi.fn().mockResolvedValue(false);
+  const branch = { ...run, id: "branch", ticket: "BRANCH", phase: "Branch CI", issue: undefined, canRecheckCi: true,
+    featureBranch: "factory/branch", branchCiStatus: "failed" } as const;
+  const main = { ...run, id: "main", ticket: "MAIN", phase: "CI on main", issue: undefined } as const;
+  const alpha = repo("alpha", [branch, main]);
+  render(<MantineProvider env="test"><FactoryHomeBoard snapshot={{ status: "ready", repositories: [alpha] }}
+    approveRun={vi.fn()} setPaused={vi.fn()} recheckCi={recheckCi} openSession={vi.fn()} reloadQueue={vi.fn()} retryChecks={vi.fn()}/></MantineProvider>);
+
+  expect(screen.getByRole("button", { name: "Filter by CI on main (1 run)" })).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Filter by Branch CI (1 run)" }));
+  expect(screen.queryByRole("article", { name: "example/alpha MAIN" })).toBeNull();
+  expect(screen.getByText("Branch CI: Failed")).toBeDefined();
+  fireEvent.click(screen.getByRole("button", { name: "Recheck CI: BRANCH" }));
+
+  expect(recheckCi).toHaveBeenCalledExactlyOnceWith(alpha, branch.id);
+  expect(await screen.findByText("Could not recheck CI.")).toBeDefined();
 });

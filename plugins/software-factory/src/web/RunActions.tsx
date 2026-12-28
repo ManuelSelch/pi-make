@@ -1,18 +1,22 @@
-import { ActionIcon, Button, Group, Menu, Modal, Stack, Text } from "@mantine/core";
-import { IconBan, IconDots } from "@tabler/icons-react";
+import { ActionIcon, Anchor, Button, Group, Menu, Modal, Stack, Text } from "@mantine/core";
+import { IconBan, IconDots, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
 import { useState } from "react";
 import type { Board } from "../contract.js";
 
-export type SessionLink = Pick<Board["active"][number], "sessionId" | "sessionPath">;
+type ActiveRun = Board["active"][number];
+export type SessionLink = Pick<ActiveRun, "sessionId" | "sessionPath">;
 
-export function RunMenu({ run, repository, cancel }: { run: Board["active"][number]; repository?: string; cancel(): Promise<boolean> }) {
+export function RunMenu({ run, repository, cancel, setPaused }: { run: ActiveRun; repository?: string; cancel?(): Promise<boolean>; setPaused?(paused: boolean): Promise<boolean> }) {
   const [opened, setOpened] = useState(false);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
+  const pause = useRunAction(() => setPaused?.(!run.paused) ?? Promise.resolve(false));
+  const canPause = setPaused && run.canPause;
   function close() {
     if (!pending) setOpened(false);
   }
   async function confirm() {
+    if (!cancel) return;
     setPending(true);
     setFailed(false);
     try {
@@ -21,13 +25,17 @@ export function RunMenu({ run, repository, cancel }: { run: Board["active"][numb
     } catch { setFailed(true); }
     finally { setPending(false); }
   }
-  if (run.cancelling) return null;
+  if (run.cancelling || (!cancel && !canPause)) return null;
   return <>
     <Menu position="bottom-end" withinPortal>
-      <Menu.Target><ActionIcon color="gray" variant="subtle" size="sm" aria-label={`Run actions: ${repository ? `${repository} ` : ""}${run.ticket}`}><IconDots size={17}/></ActionIcon></Menu.Target>
-      <Menu.Dropdown><Menu.Item color="red" leftSection={<IconBan size={15}/>} onClick={() => { setFailed(false); setOpened(true); }}>Cancel run</Menu.Item></Menu.Dropdown>
+      <Menu.Target><ActionIcon color="gray" variant="subtle" size="sm" loading={pause.pending} aria-label={`Run actions: ${repository ? `${repository} ` : ""}${run.ticket}`}><IconDots size={17}/></ActionIcon></Menu.Target>
+      <Menu.Dropdown>
+        {canPause && <Menu.Item leftSection={run.paused ? <IconPlayerPlay size={15}/> : <IconPlayerPause size={15}/>} onClick={() => void pause.invoke()}>{run.paused ? "Resume run" : "Pause run"}</Menu.Item>}
+        {cancel && <Menu.Item color="red" leftSection={<IconBan size={15}/>} onClick={() => { setFailed(false); setOpened(true); }}>Cancel run</Menu.Item>}
+      </Menu.Dropdown>
     </Menu>
-    <Modal opened={opened} onClose={close} title="Cancel run?" centered closeOnEscape={!pending} closeOnClickOutside={!pending} withCloseButton={!pending}>
+    {pause.failed && <Text size="xs" c="orange" role="status">Could not change the pause state.</Text>}
+    {cancel && <Modal opened={opened} onClose={close} title="Cancel run?" centered closeOnEscape={!pending} closeOnClickOutside={!pending} withCloseButton={!pending}>
       <Stack gap="sm">
         <div><Text fw={600}>{run.title}</Text><Text size="xs" c="dimmed">{repository ? `${repository} / ` : ""}{run.ticket}</Text></div>
         <Text size="sm">Factory will stop work on this run. Other runs are unaffected. The session, branch and worktree are kept.{run.phase === "Push" &&
@@ -38,21 +46,26 @@ export function RunMenu({ run, repository, cancel }: { run: Board["active"][numb
           <Button size="compact-sm" color="red" loading={pending} onClick={() => void confirm()}>Cancel run</Button>
         </Group>
       </Stack>
-    </Modal>
+    </Modal>}
   </>;
 }
 
-export function useRetryChecks(retryChecks: () => Promise<boolean>) {
-  const [retrying, setRetrying] = useState(false);
-  const [retryFailed, setRetryFailed] = useState(false);
-  async function retry() {
-    setRetrying(true);
-    setRetryFailed(false);
-    try { setRetryFailed(!await retryChecks()); }
-    catch { setRetryFailed(true); }
-    finally { setRetrying(false); }
+export function useRunAction(action: () => Promise<boolean>) {
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function invoke() {
+    if (pending) return;
+    setPending(true);
+    setFailed(false);
+    try { setFailed(!await action()); }
+    catch { setFailed(true); }
+    finally { setPending(false); }
   }
-  return { retry, retrying, retryFailed };
+  return { invoke, pending, failed };
+}
+
+export function approvalRevision(run: ActiveRun) {
+  return run.issue === "approval" && !run.cancelling && !run.paused ? run.approvalRevision : undefined;
 }
 
 const comparisonLabels = {
@@ -76,6 +89,19 @@ export function RunEvidence({ run }: { run: Pick<Board["active"][number], "appro
   </>;
 }
 
-export function CancellationStatus({ run }: { run: Board["active"][number] }) {
+const ciStatuses = { running: "Running", green: "Passed", failed: "Failed" };
+
+export function RunCI({ run }: { run: Pick<ActiveRun, "featureBranch" | "branchCiStatus" | "branchCiUrl" | "ciUrl"> }) {
+  const branchCI = run.branchCiStatus ? `Branch CI: ${ciStatuses[run.branchCiStatus]}` : "Branch CI";
+  if (!run.featureBranch && !run.branchCiStatus && !run.branchCiUrl && !run.ciUrl) return null;
+  return <Group gap="xs">
+    {run.featureBranch && <Text component="code" size="xs" c="dimmed" className="break-all">{run.featureBranch}</Text>}
+    {run.branchCiUrl ? <Anchor size="xs" href={run.branchCiUrl} target="_blank" rel="noreferrer">{branchCI}</Anchor>
+      : run.branchCiStatus && <Text size="xs" c="dimmed">{branchCI}</Text>}
+    {run.ciUrl && <Anchor size="xs" href={run.ciUrl} target="_blank" rel="noreferrer">CI on main</Anchor>}
+  </Group>;
+}
+
+export function CancellationStatus({ run }: { run: ActiveRun }) {
   return run.cancelling ? <Text size="xs" c="dimmed" role="status">{run.confirmingPush ? "Confirming push outcome…" : "Stopping run…"}</Text> : null;
 }

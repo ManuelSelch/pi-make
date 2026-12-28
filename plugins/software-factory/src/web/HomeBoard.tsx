@@ -4,18 +4,20 @@ import { useId, useState, type ReactNode } from "react";
 import type { Board, HomeBoard as Snapshot } from "../contract.js";
 import { FactoryMap, returnLabels, runStation, stations, type Station } from "./FactoryMap.js";
 import { homeStyles } from "./home-styles.js";
-import { CancellationStatus, RunEvidence, RunMenu, useRetryChecks, type SessionLink } from "./RunActions.js";
+import { approvalRevision, CancellationStatus, RunCI, RunEvidence, RunMenu, useRunAction, type SessionLink } from "./RunActions.js";
 
 export type HomeRepo = Snapshot["repositories"][number];
 export type HomeRun = Board["active"][number];
 const statuses = ["All statuses", "Needs attention", "In progress", "Queued"] as const;
 const [allStatuses, attention, progress, queuedStatus] = statuses;
 const allRepos = "all";
-const needsAttention = (run: HomeRun) => run.issue === "approval" || run.issue === "question" || run.issue === "paused" || run.issue === "review";
+const needsAttention = (run: HomeRun) => run.paused || run.canRecheckCi || run.issue === "approval" || run.issue === "question" || run.issue === "paused" || run.issue === "review";
 const hasSession = (run: SessionLink) => !!(run.sessionId || run.sessionPath);
 
 type Actions = {
-  openReview(repo: HomeRepo, run: HomeRun): void;
+  approveRun(repo: HomeRepo, id: string, revision: string): Promise<boolean>;
+  setPaused(repo: HomeRepo, id: string, paused: boolean): Promise<boolean>;
+  recheckCi(repo: HomeRepo, id: string): Promise<boolean>;
   openSession(run: SessionLink): void;
   canOpenSession?(run: SessionLink): boolean;
   cancelRun?(repo: HomeRepo, id: string): Promise<boolean>;
@@ -29,26 +31,35 @@ function RunLabel({ repository, run, stage }: { repository: string; run: Board["
 }
 
 function RunRow({ repo, run, actions, pinned, pin }: { repo: HomeRepo; run: HomeRun; actions: Actions; pinned: boolean; pin(): void }) {
-  const { openReview, openSession, retryChecks, cancelRun, canOpenSession = hasSession } = actions;
+  const { approveRun, openSession, retryChecks, cancelRun, setPaused, recheckCi, canOpenSession = hasSession } = actions;
   const sessionAvailable = canOpenSession(run);
-  const { retry, retrying, retryFailed } = useRetryChecks(() => retryChecks(repo, run));
+  const revision = approvalRevision(run);
+  const approve = useRunAction(() => revision ? approveRun(repo, run.id, revision) : Promise.resolve(false));
+  const retry = useRunAction(() => retryChecks(repo, run));
+  const recheck = useRunAction(() => recheckCi(repo, run.id));
   const ready = repo.board.status === "ready";
-  const issue = run.replyQueued ? "Reply queued" : run.issue === "question" ? "Question" : run.issue === "paused" ? "Paused — continue in session" : run.issue === "approval" ? "Needs approval" : run.issue === "review" ? run.canRetryChecks ? "Checks blocked" : "Needs review" : undefined;
+  const canAct = ready && !sessionAvailable && !run.cancelling && !run.paused;
+  const issue = run.replyQueued ? "Reply queued" : run.paused ? undefined : run.issue === "question" ? "Question" : run.issue === "paused" ? "Paused — continue in session" : run.issue === "approval" ? "Needs approval" : run.issue === "review" ? run.canRetryChecks ? "Checks blocked" : "Needs review" : undefined;
   return <article className="sf-home-list-row" aria-label={`${repo.repository} ${run.ticket}`}>
     <div>
       <RunLabel repository={repo.repository} run={run} stage={runStation(run)}/>
       {issue && <Text size="xs" c="dimmed" role={run.replyQueued ? "status" : undefined}>{issue}</Text>}
+      {run.paused && <Text size="xs" c="dimmed" role="status">Paused</Text>}
       <RunEvidence run={run}/>
+      <RunCI run={run}/>
       <CancellationStatus run={run}/>
-      {retryFailed && <Text size="xs" c="orange" role="status">Could not queue local checks.</Text>}
+      {approve.failed && <Text size="xs" c="orange" role="status">Could not approve this run.</Text>}
+      {retry.failed && <Text size="xs" c="orange" role="status">Could not queue local checks.</Text>}
+      {recheck.failed && <Text size="xs" c="orange" role="status">Could not recheck CI.</Text>}
       {run.returnedFrom && <Text size="xs" c="dimmed">{returnLabels[run.returnedFrom]}</Text>}
     </div>
     <Group gap={2} wrap="nowrap" className="sf-home-actions">
       {ready && <ActionIcon variant={pinned ? "light" : "subtle"} color={pinned ? "blue" : "gray"} aria-label={`Locate ${run.ticket} on Factory map`} aria-pressed={pinned} onClick={pin}><IconMapPin size={16}/></ActionIcon>}
       {sessionAvailable && <ActionIcon variant="subtle" color="gray" aria-label={`${run.issue === "question" ? "Open session to answer" : "Open session"}: ${run.ticket}`} onClick={() => openSession(run)}><IconArrowUpRight size={17}/></ActionIcon>}
-      {ready && !sessionAvailable && run.issue === "approval" && <ActionIcon variant="subtle" aria-label={`Review changes: ${run.ticket}`} onClick={() => openReview(repo, run)}><IconFileCheck size={17}/></ActionIcon>}
-      {ready && !sessionAvailable && run.canRetryChecks && <ActionIcon variant="subtle" color="orange" loading={retrying} aria-label={`Retry local checks: ${run.ticket}`} onClick={() => { void retry(); }}><IconRefresh size={17}/></ActionIcon>}
-      {cancelRun && <RunMenu run={run} repository={repo.repository} cancel={() => cancelRun(repo, run.id)}/>}
+      {canAct && revision && <ActionIcon variant="subtle" aria-label={`Approve run: ${run.ticket}`} loading={approve.pending} onClick={() => void approve.invoke()}><IconFileCheck size={17}/></ActionIcon>}
+      {canAct && run.canRetryChecks && <ActionIcon variant="subtle" color="orange" loading={retry.pending} aria-label={`Retry local checks: ${run.ticket}`} onClick={() => void retry.invoke()}><IconRefresh size={17}/></ActionIcon>}
+      {canAct && run.canRecheckCi && <ActionIcon variant="subtle" color="orange" loading={recheck.pending} aria-label={`Recheck CI: ${run.ticket}`} onClick={() => void recheck.invoke()}><IconRefresh size={17}/></ActionIcon>}
+      <RunMenu run={run} repository={repo.repository} cancel={cancelRun && (() => cancelRun(repo, run.id))} setPaused={ready ? paused => setPaused(repo, run.id, paused) : undefined}/>
     </Group>
   </article>;
 }

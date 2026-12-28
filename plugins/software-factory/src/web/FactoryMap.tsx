@@ -2,16 +2,17 @@ import { UnstyledButton } from "@mantine/core";
 import { useId } from "react";
 import type { Board } from "../contract.js";
 
-export const stations = ["Implement", "Sync branch", "Local checks", "Approval", "Push / CI"] as const;
+export const stations = ["Working", "Sync with main", "Local checks", "Branch CI", "Approval", "Publish to main", "CI on main"] as const;
 export type Station = (typeof stations)[number];
 const phaseStation: Record<Board["active"][number]["phase"], Station> = {
-  Queued: "Implement", Implementing: "Implement", Merge: "Sync branch", "Local checks": "Local checks", Approval: "Approval", Push: "Push / CI", "CI on main": "Push / CI", Done: "Push / CI",
+  Queued: "Working", Working: "Working", Merge: "Sync with main", "Local checks": "Local checks", "Branch CI": "Branch CI",
+  Approval: "Approval", Push: "Publish to main", "CI on main": "CI on main", Done: "CI on main",
 };
-export const runStation = (run: Board["active"][number]) => run.returnedFrom ? "Implement" : phaseStation[run.phase];
-export const returnLabels = { Merge: "Merge conflict", "Local checks": "Fixing local checks", Approval: "Changes requested", "CI on main": "Fixing CI failure" };
-const reasons = { Merge: "Merge conflict", "Local checks": "Checks fail", Approval: "Changes requested", "CI on main": "CI fails" };
+export const runStation = (run: Board["active"][number]) => run.returnedFrom ? "Working" : phaseStation[run.phase];
+export const returnLabels = { Merge: "Merge conflict", "Local checks": "Fixing local checks", "Branch CI": "Fixing branch CI failure", Approval: "Changes requested", "CI on main": "Fixing main CI failure" };
+const reasons = { Merge: "Merge conflict", "Local checks": "Checks fail", "Branch CI": "Branch CI fails", Approval: "Changes requested", "CI on main": "Main CI fails" };
 const sources = Object.keys(reasons) as (keyof typeof reasons)[];
-const width = 900, height = 231, centerY = 106, cardWidth = 124, cardHeight = 68, reworkY = 185;
+const width = 1200, height = 231, centerY = 106, cardWidth = 124, cardHeight = 68, reworkY = 185;
 const x = (station: Station) => 75 + stations.indexOf(station) * 150;
 
 export function FactoryMap({ counts, filter, onFilter, returnedFrom, located }: {
@@ -28,12 +29,12 @@ export function FactoryMap({ counts, filter, onFilter, returnedFrom, located }: 
       <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true" focusable="false">
         <defs>{(["forward", "back", "selected"] as const).map(kind => <marker key={kind} id={`${marker}-${kind}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path className={`sf-edge-tip ${kind}`} d="M1 1L7 4L1 7"/></marker>)}</defs>
         {stations.slice(0, -1).map((station, index) => <path key={station} className="sf-edge forward" d={`M${x(station) + cardWidth / 2} ${centerY}H${x(stations[index + 1]!) - cardWidth / 2 - 3}`} markerEnd={`url(#${marker}-forward)`}/>)}
-        <path className="sf-edge forward" d={`M${x("Push / CI") + cardWidth / 2} ${centerY}H800`} markerEnd={`url(#${marker}-forward)`}/>
-        <text x="810" y={centerY} dominantBaseline="middle">Done</text>
-        <path className="sf-edge forward sf-edge-optional" d={targetMoved(x("Push / CI"))} markerEnd={`url(#${marker}-forward)`}/>
+        <path className="sf-edge forward" d={`M${x("CI on main") + cardWidth / 2} ${centerY}H1100`} markerEnd={`url(#${marker}-forward)`}/>
+        <text x="1110" y={centerY} dominantBaseline="middle">Done</text>
+        <path className="sf-edge forward sf-edge-optional" d={targetMoved(x("Publish to main"))} markerEnd={`url(#${marker}-forward)`}/>
         <path className="sf-edge forward sf-edge-optional" d={`M${x("Local checks")} ${top}V44Q${x("Local checks")} 34 ${x("Local checks") - 10} 34`}/>
-        <text x="450" y="23" textAnchor="middle">Target branch moved</text>
-        <path className="sf-edge back" d={repair(x("Push / CI"))} markerEnd={`url(#${marker}-back)`}/>
+        <text x="525" y="23" textAnchor="middle">Target branch moved</text>
+        <path className="sf-edge back" d={repair(x("CI on main"))} markerEnd={`url(#${marker}-back)`}/>
         {sources.slice(0, -1).map(source => {
           const from = x(phaseStation[source]);
           return <path key={source} className="sf-edge back" d={`M${from} ${bottom}V${reworkY - 10}Q${from} ${reworkY} ${from - 10} ${reworkY}`}/>;

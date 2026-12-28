@@ -1,12 +1,12 @@
 import { Text } from "@mantine/core";
 import { IconRobot } from "@tabler/icons-react";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import type { PiClient } from "@manuelselch/pi-sdk";
 import { definePlugin, type PluginHomeSectionProps, type PluginHomeSessionLink, type PluginUI, type PluginUIHost, type PluginUIProviderProps } from "@manuelselch/pi-sdk/plugins";
 import { factoryContract, type HomeBoard, type SessionRun } from "../contract.js";
 import { FactoryHomeBoard } from "./HomeBoard.js";
 import { FactorySessionRun } from "./SessionRun.js";
 import { homeStyles } from "./home-styles.js";
-import { Approval } from "./Approval.js";
 import { FactorySettings } from "./Settings.js";
 import type { SessionLink } from "./RunActions.js";
 
@@ -44,7 +44,6 @@ function openRunSession(host: PluginUIHost, run: SessionLink) {
 }
 function ConnectedHome({ host, setClaimedSessions }: { host: PluginUIHost } & PluginHomeSectionProps) {
   const [snapshot, setSnapshot] = useState<HomeBoard>();
-  const [review, setReview] = useState<{ id: string; repository: string; repositoryId: string }>();
   const [refreshKey, refreshBoard] = useState(0);
   const refresh = useCallback(() => refreshBoard(key => key + 1), []);
   const { request, connected } = host;
@@ -68,20 +67,19 @@ function ConnectedHome({ host, setClaimedSessions }: { host: PluginUIHost } & Pl
     setClaimedSessions(claimedFactorySessions(snapshot, { sessions, openSavedSession }));
   }, [setClaimedSessions, snapshot, sessions, openSavedSession]);
   useLayoutEffect(() => () => setClaimedSessions([]), [setClaimedSessions]);
+  async function perform(action: (client: PiClient) => Promise<boolean>) {
+    try { return await request(action); }
+    finally { refresh(); }
+  }
   return <HomeSection>
     {!snapshot ? <Text role="status" size="sm" c="dimmed">Loading Factory…</Text>
-    : <FactoryHomeBoard snapshot={snapshot} canOpenSession={run => canOpenRunSession(host, run)} reloadQueue={async repositoryId => {
-      try { return await request(client => client.plugin(factoryContract)["reload-queue"]({ repositoryId })); }
-      finally { refresh(); }
-    }} cancelRun={async (repo, id) => {
-      try { return await request(client => client.plugin(factoryContract)["cancel-run"]({ repositoryId: repo.repositoryId, id })); }
-      finally { refresh(); }
-    }} openSession={run => openRunSession(host, run)} openReview={(repo, run) => setReview({ id: run.id, repositoryId: repo.repositoryId, repository: repo.repository })} retryChecks={async (repo, run) => {
-      try { return await request(client => client.plugin(factoryContract)["retry-checks"]({ repositoryId: repo.repositoryId, id: run.id })); }
-      finally { refresh(); }
-    }}/>}
-    {review && <Approval key={`${review.repositoryId}/${review.id}`} host={host} scope={{ repositoryId: review.repositoryId }} repository={review.repository}
-      id={review.id} close={() => setReview(undefined)} refresh={refresh}/>}
+    : <FactoryHomeBoard snapshot={snapshot} canOpenSession={run => canOpenRunSession(host, run)} openSession={run => openRunSession(host, run)}
+      reloadQueue={repositoryId => perform(client => client.plugin(factoryContract)["reload-queue"]({ repositoryId }))}
+      cancelRun={({ repositoryId }, id) => perform(client => client.plugin(factoryContract)["cancel-run"]({ repositoryId, id }))}
+      approveRun={({ repositoryId }, id, revision) => perform(client => client.plugin(factoryContract).approve({ repositoryId, id, revision }))}
+      setPaused={({ repositoryId }, id, paused) => perform(client => client.plugin(factoryContract)["pause-run"]({ repositoryId, id, paused }))}
+      recheckCi={({ repositoryId }, id) => perform(client => client.plugin(factoryContract)["recheck-ci"]({ repositoryId, id }))}
+      retryChecks={({ repositoryId }, { id }) => perform(client => client.plugin(factoryContract)["retry-checks"]({ repositoryId, id }))}/>}
   </HomeSection>;
 }
 function Settings() {
