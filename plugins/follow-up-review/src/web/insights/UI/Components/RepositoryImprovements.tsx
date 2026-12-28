@@ -5,7 +5,7 @@ import type { Feedback, Improvement, RepositoryAnalysis } from "../../../../anal
 import type { Query } from "../../App/rpc.js";
 import { EvidenceRows } from "./EvidenceRows.js";
 
-type Evidence = Improvement["evidence"][number] & { decision?: string };
+type Evidence = Improvement["evidence"][number] & { decision?: string; projectLabel?: string };
 const sourceLocation = (source: string) => {
   const url = new URL(source);
   return `${decodeURIComponent(url.pathname.split("/").at(-1) ?? "")}${url.hash.replace(/^#L/, ":")}`;
@@ -13,7 +13,7 @@ const sourceLocation = (source: string) => {
 
 function Excerpts({ rows }: { rows: Evidence[] }) {
   return <Stack gap="sm">{rows.map(row => <Stack key={row.id} gap={4}>
-    <Text size="xs" fw={600}>{row.session.label} / {row.worktree.label}{row.decision ? ` / ${row.decision}` : ""}</Text>
+    <Text size="xs" fw={600}>{row.projectLabel && `${row.projectLabel} / `}{row.session.label} / {row.worktree.label}{row.decision ? ` / ${row.decision}` : ""}</Text>
     <Text c="dimmed" size="xs" className="break-all">{sourceLocation(row.source)}</Text>
     {row.id.startsWith("trace:") ? <Text size="sm">{row.reply}</Text> : <EvidenceRows rows={[
       ...(row.request ? [{ role: "user" as const, text: row.request }] : []),
@@ -58,13 +58,33 @@ function ImprovementCard({ item, onChange, saving }: { item: Improvement; onChan
 }
 
 type Approval = RepositoryAnalysis["projects"][number]["approvals"][number];
-function MockupApprovals({ rows }: { rows: Approval[] }) {
+type SharedApproval = Omit<Approval, "examples"> & { examples: Evidence[] };
+
+function sharedApprovals(projects: RepositoryAnalysis["projects"]) {
+  const totals = new Map<string, SharedApproval>();
+  for (const { project, approvals } of projects) {
+    for (const row of approvals) {
+      const current = totals.get(row.feature);
+      const examples = row.examples.map(example => ({ ...example, projectLabel: project.label }));
+      if (!current) {
+        totals.set(row.feature, { ...row, examples });
+        continue;
+      }
+      for (const key of ["direct", "afterDiscussion", "revisedAndApproved", "revisedNotApproved", "open", "observed"] as const) {
+        current[key] += row[key];
+      }
+      current.examples.push(...examples);
+    }
+  }
+  return [...totals.values()].sort((a, b) => b.observed - a.observed || a.feature.localeCompare(b.feature));
+}
+
+function MockupApprovals({ rows }: { rows: SharedApproval[] }) {
   const [feature, setFeature] = useState<string | null>(null);
   const examples = rows.find(row => row.feature === feature)?.examples;
   return <Paper p="md" withBorder component="section" aria-label="Mockup approvals">
     <Stack gap="xs">
       <Title order={4} size="h4">Mockup approvals</Title>
-      <Text size="xs" c="dimmed">Detected mockup review cycles, not all features. Approval speed alone cannot tell whether skipping review would have been safe.</Text>
       <Table.ScrollContainer minWidth={720}>
         <Table verticalSpacing="xs">
           <Table.Thead><Table.Tr>{["Feature", "First reply", "After questions", "Revised and approved", "Revisions, no approval", "No decision", "Observed"].map(label => <Table.Th scope="col" key={label}>{label}</Table.Th>)}</Table.Tr></Table.Thead>
@@ -92,6 +112,7 @@ export function RepositoryImprovements({ query, saving, feedbackError, onFeedbac
   const [filter, setFilter] = useState<Filter>("open");
   const projects = query.data?.projects ?? [];
   const coverage = query.data?.coverage;
+  const approvals = filter === "open" ? sharedApprovals(projects) : [];
   const hasImprovements = projects.some(row => row.improvements.some(item => (item.feedback ?? "open") === filter));
   return <Stack gap="sm" component="section" aria-label="Repository improvements">
     <Group justify="space-between" align="start">
@@ -104,14 +125,14 @@ export function RepositoryImprovements({ query, saving, feedbackError, onFeedbac
     {(query.error || feedbackError) && <Alert color="orange" role="alert">{query.error ?? feedbackError}</Alert>}
     {query.pending && !query.data && <Text size="xs" c="dimmed" role="status">Checking local episodes…</Text>}
     {query.data && !hasImprovements && <Text size="xs" c="dimmed">{filter === "open" ? "No evidence-backed recommendations to review in this scope." : "Nothing in this list yet."}</Text>}
-    {projects.map(({ project, approvals, improvements }) => {
+    {projects.map(({ project, improvements }) => {
       const visible = improvements.filter(item => (item.feedback ?? "open") === filter);
-      if (!visible.length && (!approvals.length || filter !== "open")) return null;
+      if (!visible.length) return null;
       return <Stack key={project.id} component="section" aria-label={`Improvements for ${project.label}`} gap="sm">
         <Title order={3} size="sm" c="dimmed">{project.label}</Title>
         {visible.map(item => <ImprovementCard key={item.id} item={item} saving={saving} onChange={value => onFeedback(project.id, item.id, value)} />)}
-        {filter === "open" && approvals.length > 0 && <MockupApprovals rows={approvals} />}
       </Stack>;
     })}
+    {approvals.length > 0 && <MockupApprovals rows={approvals} />}
   </Stack>;
 }

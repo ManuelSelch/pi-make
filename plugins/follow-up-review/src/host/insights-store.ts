@@ -1,5 +1,6 @@
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, openSync } from "node:fs";
 import { dirname, isAbsolute } from "node:path";
+import { trackingStore } from "./tracking.js";
 import { DatabaseSync } from "node:sqlite";
 import type { Finding, ModelIdentity, ReviewJob } from "../insights-contract.js";
 import { suggestionSchema, type Feedback, type Suggestion } from "../analysis-contract.js";
@@ -74,6 +75,7 @@ export function openInsightsStore(path: string) {
     const saveSuggestion = db.prepare(`INSERT INTO repository_suggestions (project, id, data) VALUES (?, ?, ?)
       ON CONFLICT (project, id) DO UPDATE SET data = excluded.data WHERE data <> excluded.data`);
     return {
+      tracking: trackingStore(db),
       suggestions: (project: string) => listSuggestions.all(project).map(row => suggestionSchema.parse(JSON.parse(row.data as string))),
       saveSuggestion(project: string, suggestion: Suggestion) {
         db.exec("BEGIN IMMEDIATE");

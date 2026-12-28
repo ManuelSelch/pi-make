@@ -140,16 +140,19 @@ function scopeDisagreements(input: EngineInput, saved: Map<string, Verdict>): Ca
 
 function discover(input: EngineInput, saved: Map<string, Verdict>) {
   const clusters = new Map<string, AnalysisObservation[]>();
+  const parents = new Map(input.observations.map(row => [row.id, row]));
   for (const row of input.observations) {
-    if (!row.assistant || /^\s*(?:Work on the assigned task|Please address these (?:diff|file) review comments|# Project Memory)/i.test(row.reply)) continue;
+    const parent = row.parentEpisode && parents.get(row.parentEpisode);
+    const consecutive = parent && parent.assistant && parent.session.id === row.session.id && parent.project.id === row.project.id;
+    if ((!row.assistant && !consecutive) || /^\s*(?:Work on the assigned task|Please address these (?:diff|file) review comments|# Project Memory)/i.test(row.reply)) continue;
     const annotation = [...row.reply.matchAll(/^\*\*Feedback:\*\*\s*(.+)$/gim)].map(match => match[1]).join(" ");
     const reply = annotation || row.reply;
     const verdict = saved.get(row.id);
-    const labels = inspectTurn(row, input.policy(row.project.id));
+    const labels = row.assistant ? inspectTurn(row, input.policy(row.project.id)) : [];
     // Do not feed ordinary post-handoff failures back as evidence of false completion.
     if (checkFailure.test(reply) && !labels.includes("verification-scope")) continue;
     const correction = verdict && ["Other correction", "Missed requirement"].includes(verdict.outcome);
-    if (!correction && !labels.length && !annotation && !/\b(?:wrong|broken|again|missing|still|instead|remove|revert|doesn.?t|didn.?t|not work|not update|merge ?conflicts?|keep failing|too many|forgot|why did|fix)\b/i.test(reply)) continue;
+    if (!correction && !labels.length && !annotation && !/\b(?:wrong|broken|again|missing|still|instead|remove|revert|doesn.?t|didn.?t|not work|not update|merge ?conflicts?|keep failing|too many|forgot|why did|fix|do not need|don[’']?t need)\b/i.test(reply)) continue;
     const keys = [...terms(reply), ...labels.filter(id => id !== "mixed-approval").map(id => `signal:${id}`)];
     if (correction && verdict.pattern) keys.push(`jev:${verdict.pattern}`);
     for (const key of keys) {

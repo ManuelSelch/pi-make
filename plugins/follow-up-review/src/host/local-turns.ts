@@ -16,6 +16,7 @@ export interface Prompt {
   at: number;
   line: number;
   match?: { action: Action; reply: Reply; evidence?: EvidenceRow[] };
+  parentPrompt?: string;
   observation?: { request: string; assistant: string; reply: string; proposal?: Proposal };
 }
 export interface LocalSession {
@@ -30,6 +31,7 @@ export interface LocalSession {
 }
 interface Match { action: Action; row: EvidenceRow }
 interface Turn {
+  promptId?: string;
   request?: string;
   rows?: EvidenceRow[];
   match?: Match;
@@ -181,10 +183,10 @@ export async function readLocalSession(file: string, countFrom: number, reviewFr
         const proposal = !setup && cycle && assistant && followUp ? { ...cycle, decision: reviewDecision(followUp, !!kind) } : undefined;
         if (at !== undefined && at >= countFrom) {
           const review = at >= reviewFrom && !setup;
-          session.prompts.push({ id: promptId, at, line: lineNumber, match: review ? observedReply(previous, followUp) : undefined,
+          session.prompts.push({ id: promptId, ...(previous.promptId && { parentPrompt: previous.promptId }), at, line: lineNumber, match: review ? observedReply(previous, followUp) : undefined,
             observation: review && followUp ? { request, assistant, reply: followUp, ...(proposal && { proposal }) } : undefined });
         }
-        next = { request: followUp, cycle: proposal && (proposal.decision === "question" || proposal.decision === "revision")
+        next = { promptId, request: followUp, cycle: proposal && (proposal.decision === "question" || proposal.decision === "revision")
           ? { id: proposal.id, kind: proposal.kind, revised: proposal.revised || proposal.decision === "revision", discussed: !!proposal.discussed || proposal.decision === "question" }
           : undefined };
       } else if (message?.role === "assistant" || message?.role === "toolResult") {
@@ -193,14 +195,18 @@ export async function readLocalSession(file: string, countFrom: number, reviewFr
           const at = time(message.timestamp) ?? time(entry.timestamp);
           const op = previous.operations?.get(string(message.toolCallId) ?? "");
           const failed = message.isError === true;
-          if (at !== undefined && at >= reviewFrom && op && op !== "merge" && typeof message.isError === "boolean")
-            session.attempts.push({ id: entryId, at, operation: op, failed });
+          let category: JournalTrace["code"] | undefined;
           if (at !== undefined && at >= reviewFrom && (failed || op === "merge")) {
             const tool = toolName(message.toolName);
             const content = Array.isArray(message.content) ? message.content : [message.content];
             const body = content.map(part => typeof part === "string" ? part : string(object(part)?.text) ?? "").join("\n").slice(0, 32_000);
-            for (const failure of diagnostic(tool, body, failed, op)) session.traces.push({ ...failure, id: entryId, at, tool, line: lineNumber, failed: true });
+            for (const failure of diagnostic(tool, body, failed, op)) {
+              category = failure.code;
+              session.traces.push({ ...failure, id: entryId, at, tool, line: lineNumber, failed: true });
+            }
           }
+          if (at !== undefined && at >= reviewFrom && op && op !== "merge" && typeof message.isError === "boolean")
+            session.attempts.push({ id: entryId, at, operation: op, failed, ...(category && { diagnostic: category }) });
         }
         next = agentStep(previous, message, message.role, entryId);
       }

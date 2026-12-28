@@ -12,12 +12,14 @@ import { LocalActivity, periodLabel } from "../Components/LocalActivity.js";
 import { Overview } from "../Components/Overview.js";
 import { SavedReview } from "../Components/SavedReview.js";
 import { RepositoryImprovements } from "../Components/RepositoryImprovements.js";
+import { Investigations } from "./Investigations.js";
 import { FindingsContainer } from "./FindingsContainer.js";
 
 export function InsightsContainer({ host, active }: { host: PluginUIHost; active: boolean }) {
   const { connected, request } = host;
   const rpc = insightsRpc(request);
   const [project, setProject] = useState<string | null>(null);
+  const [section, select] = useState("investigations");
   const [browse, setBrowse] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const focusOverview = useRef(false);
@@ -25,7 +27,7 @@ export function InsightsContainer({ host, active }: { host: PluginUIHost; active
   const [analysisRevision, setAnalysisRevision] = useState(0);
   const [savingFeedback, setSavingFeedback] = useState(false);
   const [feedbackError, setFeedbackError] = useState<string>();
-  const analysis = useInsightsQuery(JSON.stringify([project, analysisRevision]), active && connected, () => rpc.analysis({ project }));
+  const analysis = useInsightsQuery(JSON.stringify([project, analysisRevision]), active && connected && section === "recommendations", () => rpc.analysis({ project }));
   async function saveFeedback(repository: string, signal: string, value: Feedback | null) {
     setSavingFeedback(true);
     setFeedbackError(undefined);
@@ -36,7 +38,7 @@ export function InsightsContainer({ host, active }: { host: PluginUIHost; active
     } catch { setFeedbackError("Could not save your feedback. Please try again."); }
     finally { setSavingFeedback(false); }
   }
-  const consent = useReviewConsent(rpc, project, active && !browse, connected);
+  const consent = useReviewConsent(rpc, project, active && !browse && section === "diagnostics", connected);
   const approval = consent.approval?.project === project ? consent.approval : undefined;
   const saved = useReviewOverview(rpc, project, connected, consent.revision, !!approval);
   const focus = host.useOverlayFocus(consent.preview !== null);
@@ -62,7 +64,8 @@ export function InsightsContainer({ host, active }: { host: PluginUIHost; active
         savedRevision={currentJob?.status === "running" ? currentJob.id : savedRevision}
         onBack={() => { focusOverview.current = true; setBrowse(false); }} />
         : <Overview project={project} projects={projects.current} onProject={setProject}
-          heading={heading}
+          heading={heading} section={section} select={select}
+          investigations={<Investigations key={JSON.stringify(project)} host={host} rpc={rpc} project={project} active={active} />}
           improvements={<RepositoryImprovements query={analysis} saving={savingFeedback || !connected} feedbackError={feedbackError}
             onFeedback={(repository, signal, value) => { void saveFeedback(repository, signal, value); }} />}
           local={<LocalActivity query={local} />}

@@ -1,5 +1,6 @@
 import { defineRemoteContract } from "@manuelselch/pi-sdk/plugins";
 import { z } from "zod";
+import { decisionSchema, stages, trackedSchema } from "./tracking-contract.js";
 import { analysisSchema, feedbackSchema, improvementIdSchema } from "./analysis-contract.js";
 
 const count = z.number().int().nonnegative();
@@ -55,6 +56,8 @@ export const insightsContract = defineRemoteContract({
   methods: {
     local: { input: scope.extend({ refresh: z.boolean() }), output: result(localOverviewSchema) },
     review: { input: scope, output: result(reviewOverviewSchema) },
+    investigations: { input: scope, output: result(z.array(trackedSchema)) },
+    decide: { input: decisionSchema, output: result(z.enum(stages)) },
     analysis: { input: scope, output: result(analysisSchema) },
     feedback: { input: z.object({ project: key, signal: improvementIdSchema, value: feedbackSchema.nullable() }).strict(), output: result(z.null()) },
     prepare: { input: scope.extend({ limit: z.number().int().min(1).max(40).optional(), episodes: z.array(key).min(1).max(3).optional() }), output: result(consent) },

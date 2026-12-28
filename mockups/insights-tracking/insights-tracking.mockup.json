@@ -1,0 +1,27 @@
+{
+  "label": "Session Insights tracking",
+  "revision": "1",
+  "status": "approved",
+  "approvedVariant": "overview",
+  "variants": [
+    {
+      "label": "Overview",
+      "value": "overview"
+    }
+  ],
+  "states": [
+    {
+      "value": "populated",
+      "label": "Investigations"
+    },
+    {
+      "value": "empty",
+      "label": "No investigations"
+    },
+    {
+      "value": "limited",
+      "label": "Insufficient evidence"
+    }
+  ],
+  "toggles": []
+}

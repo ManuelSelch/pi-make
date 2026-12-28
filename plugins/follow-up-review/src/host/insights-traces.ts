@@ -3,7 +3,7 @@ import type { AnalysisObservation } from "./insights-analysis.js";
 export type Comparison = "pipeline-json" | "pipeline-plain" | "pipeline-direct" | "browser-body" | "browser-expression" | "edit-short" | "edit-long";
 export type Operation = Comparison | "merge";
 export type Diagnostic = { code: "pipeline-json" | "merge" | "ambiguous-edit" | "missing-edit" | "pipeline-busy" | "pipeline-unconfigured" | "browser-expression" | "office-converter" | "worker-timeout" | "model-limit" | "screenshot-path"; detail: string };
-export interface JournalAttempt { id: string; at: number; operation: Comparison; failed: boolean }
+export interface JournalAttempt { id: string; at: number; operation: Comparison; failed: boolean; diagnostic?: Diagnostic["code"] }
 export interface Attempt extends Omit<JournalAttempt, "at"> { session: string; project: string; date: string }
 export interface JournalTrace extends Diagnostic { id: string; at: number; line: number; tool: string; failed: boolean }
 export type Trace = Omit<AnalysisObservation, "request" | "assistant" | "reply" | "matched" | "proposal"> & Diagnostic & { tool: string; failed: boolean };

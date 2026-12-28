@@ -84,7 +84,8 @@ function summarize(sessions: LocalSession[], checkouts: Checkouts, project: stri
     for (const attempt of session.attempts) {
       const date = dateKey(attempt.at);
       if (attempt.at > now || (dates.get(date) ?? -1) < DAYS || attempts.has(attempt.id)) continue;
-      attempts.set(attempt.id, { id: attempt.id, date, session: sessionLabel.id, project: projectLabel.id, operation: attempt.operation, failed: attempt.failed });
+      attempts.set(attempt.id, { id: attempt.id, date, session: sessionLabel.id, project: projectLabel.id, operation: attempt.operation, failed: attempt.failed,
+        ...(attempt.diagnostic && { diagnostic: attempt.diagnostic }) });
     }
     for (const trace of session.traces) {
       const date = dateKey(trace.at);
@@ -116,7 +117,8 @@ function summarize(sessions: LocalSession[], checkouts: Checkouts, project: stri
       const source = `${pathToFileURL(session.file).href}#L${prompt.line}`;
       if (source.length > 4096) continue;
       const identity = { id: `episode:${hash(prompt.id)}`, date, project: projectLabel, worktree, session: sessionLabel, source };
-      if (prompt.observation) observations.push({ at: prompt.at, value: { ...identity, ...prompt.observation, matched: !!match } });
+      if (prompt.observation) observations.push({ at: prompt.at, value: { ...identity, ...prompt.observation, matched: !!match,
+        ...(prompt.parentPrompt && { parentEpisode: `episode:${hash(prompt.parentPrompt)}` }) } });
       const observation = prompt.observation;
       if (!match && observation?.request && observation.assistant.length >= 60 && /\b(?:wrong|broken|missing|forgot|still|instead|revert|doesn['’]t work|did not work|should have)\b/i.test(observation.reply)) {
         cases.push({ at: prompt.at, episode: { ...identity, title: "Follow-up after an unclassified response", evidence: [
