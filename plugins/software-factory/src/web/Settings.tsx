@@ -6,10 +6,27 @@ import { factoryContract, type RepositorySettings, type Selection } from "../con
 
 const messages = {
   "needs-mapping": "Map a repository to a Kaneo project in Tasks first.",
-  "unavailable": "Could not verify the Home setup. Check Kaneo, the GitHub origin and its push workflow, and the installed Pi pipeline.",
+  "unavailable": "Factory setup is unavailable on Home. Reopen settings to try again. If it persists, check the Home server logs.",
   "in-use": "Factory setup is busy or this repository still has work in progress.",
   "conflict": "Use a distinct GitHub repository and Kaneo project for each Factory repository.",
+  "kaneo-unavailable": "Could not verify the Kaneo project. Check that the mapped project opens in Tasks, that the Home account can read workspace members, and that the project has the required Factory workflow columns.",
+  "account-unavailable": "The selected worker account is no longer available. Reopen setup and choose a current workspace member other than the reviewer.",
+  "invalid-checkout": "Factory could not use the primary Git checkout. Check that the repository exists on Home and is mapped in Tasks.",
+  "invalid-origin": "Factory needs a GitHub remote named origin that points to the same repository for fetch and push.",
+  "origin-unreachable": "Home could not read or fetch the GitHub origin. Check its network access, Git credentials, and checkout permissions, then reopen setup to retry.",
+  "default-branch-unavailable": "Could not identify the GitHub default branch. Check that the repository has a pushed default branch.",
+  "missing-workflow": (branch: string) => `No GitHub Actions push workflow found on ${branch}. Add one under .github/workflows on that branch.`,
+  "ambiguous-workflow": (branch: string) => `Multiple GitHub Actions push workflows match ${branch}. Factory needs exactly one eligible workflow.`,
+  "unsupported-workflow": (branch: string) => `Factory could not verify the push workflow on ${branch}. Check the workflow YAML and use an explicit branch trigger without path filters.`,
+  "pipeline-unavailable": "Factory could not find the Pi pipeline extension on Home. Install it in the Pi agent directory, then retry Save.",
+  "save-failed": "Home could not write the Factory settings. Check the Pi agent directory permissions and available disk space, then retry Save.",
 };
+
+function setupMessage(result: Selection) {
+  if (result.kind === "ready") return "";
+  const message = messages[result.kind];
+  return typeof message === "function" ? message(result.branch ? `\u201c${result.branch}\u201d` : "the default branch") : message;
+}
 
 type Editor = { kind: "add" | "edit"; repositoryId?: string };
 type Request = PluginUIHost["request"];
@@ -35,19 +52,19 @@ function RepositoryForm({ request, repositoryId, cancel, saved, setSaving }: { r
     try {
       const result = await request(client => client.plugin(factoryContract).configure({ repositoryId, account }));
       if (result.kind === "ready") saved();
-      else setError(messages[result.kind]);
-    } catch { setError("Could not save the Factory account."); }
+      else setError(setupMessage(result));
+    } catch { setError("Could not confirm the save with Home. Check the Factory repository list before trying again."); }
     finally { setBusy(false); setSaving(false); }
   }
   return <form onSubmit={event => { event.preventDefault(); void save(); }}><Stack gap="sm">
-    {!selection ? <Loader size="sm" aria-label="Checking repository"/> : selection.kind !== "ready" ? <Alert color="orange">{messages[selection.kind]}</Alert> : <>
+    {!selection ? <Loader size="sm" aria-label="Checking repository"/> : selection.kind !== "ready" ? <Alert color="orange" role="alert">{setupMessage(selection)}</Alert> : <>
       <Group gap={6} c="dimmed"><IconGitBranch size={15} aria-hidden/><Text size="sm">{selection.repository} → <code>{selection.branch}</code></Text></Group>
       <Text size="xs" c="dimmed">Kaneo project: {selection.project}</Text>
       <Select label="Kaneo account" placeholder="Choose the worker account" value={account} onChange={setAccount} searchable disabled={busy}
         data={selection.accounts.map(item => ({ value: item.id, label: item.name }))}/>
       {!selection.accounts.length && <Text size="sm" c="dimmed">No worker accounts are available in this Kaneo workspace.</Text>}
     </>}
-    {error && <Alert color="red">{error}</Alert>}
+    {error && <Alert color="red" role="alert">{error}</Alert>}
     <Group justify="end" gap="xs"><Button variant="default" onClick={cancel} disabled={busy}>Cancel</Button>
       <Button type="submit" loading={busy} disabled={selection?.kind !== "ready" || !account || account === selection.account}>Save</Button></Group>
   </Stack></form>;

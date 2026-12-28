@@ -24,7 +24,11 @@ const repositoryBoard = z.object({ repositoryId: z.string().min(1), repository: 
 const homeBoard = z.object({ status: z.enum(["ready", "unavailable"]), repositories: z.array(repositoryBoard) });
 export type HomeBoard = z.infer<typeof homeBoard>;
 const selection = z.object({
-  kind: z.enum(["ready", "needs-mapping", "unavailable", "in-use", "conflict"]),
+  kind: z.enum([
+    "ready", "needs-mapping", "unavailable", "in-use", "conflict", "kaneo-unavailable", "account-unavailable",
+    "invalid-checkout", "invalid-origin", "origin-unreachable", "default-branch-unavailable",
+    "missing-workflow", "ambiguous-workflow", "unsupported-workflow", "pipeline-unavailable", "save-failed",
+  ]),
   repository: z.string().optional(), project: z.string().optional(), branch: z.string().optional(), account: z.string().optional(),
   accounts: z.array(z.object({ id: z.string(), name: z.string() })),
 });
@@ -47,7 +51,7 @@ const actionInput = <T extends z.ZodRawShape>(shape: T) => z.union([session.exte
 const run = { id: z.string().min(1) };
 const candidate = { ...run, revision: z.string().uuid() };
 export const factoryContract = defineRemoteContract({
-  id: "software-factory", version: 5,
+  id: "software-factory", version: 6,
   methods: {
     board: { input: session, output: boardSchema },
     "home-board": { input: z.object({}), output: homeBoard },

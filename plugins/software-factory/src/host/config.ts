@@ -6,7 +6,14 @@ import { basename, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { parse } from "yaml";
+import type { Selection } from "../contract.js";
 import { writePrivateJson } from "./state.js";
+
+export class SetupFailure extends Error {
+  constructor(readonly kind: Exclude<Selection["kind"], "ready">, message: string, readonly branch?: string) {
+    super(message);
+  }
+}
 
 const exec = promisify(execFile);
 const absolute = z.string().refine(isAbsolute);
@@ -62,36 +69,47 @@ export function selectCiWorkflow(files: { path: string; source: string }[], bran
     if (!filters.branches && !filters["branches-ignore"] && (filters.tags || filters["tags-ignore"])) return false;
     for (const list of [filters.branches, filters["branches-ignore"]]) {
       if (list?.some(pattern => pattern !== "**" && /[?!*+\[\]\\]/.test(pattern)))
-        throw new Error("Push CI branch patterns are ambiguous.");
+        throw new SetupFailure("unsupported-workflow", "Push CI branch patterns are ambiguous.", branch);
     }
     if (filters.branches && !filters.branches.some(name => name === branch || name === "**")) return false;
     if (filters["branches-ignore"]?.some(name => name === branch || name === "**")) return false;
-    if (filters.paths || filters["paths-ignore"]) throw new Error("Path-filtered push CI cannot be verified automatically.");
+    if (filters.paths || filters["paths-ignore"]) throw new SetupFailure("unsupported-workflow", "Path-filtered push CI cannot be verified automatically.", branch);
     return true;
   };
-  const candidates = files.filter(file => triggers((parse(file.source) as { on?: unknown } | null)?.on));
-  if (candidates.length !== 1) throw new Error("Expected exactly one push workflow for the default branch.");
+  const candidates = files.filter(file => {
+    try { return triggers((parse(file.source) as { on?: unknown } | null)?.on); }
+    catch (error) {
+      if (error instanceof SetupFailure) throw error;
+      throw new SetupFailure("unsupported-workflow", "Could not read the GitHub Actions push trigger.", branch);
+    }
+  });
+  if (!candidates.length) throw new SetupFailure("missing-workflow", "Expected exactly one push workflow; none found.", branch);
+  if (candidates.length > 1) throw new SetupFailure("ambiguous-workflow", "Expected exactly one push workflow; multiple found.", branch);
   return basename(candidates[0]!.path);
 }
 
 export async function inspectRepository(projectPath: string) {
-  const listing = await git(projectPath, "worktree", "list", "--porcelain", "-z");
+  const invalidCheckout = () => new SetupFailure("invalid-checkout", "Factory needs an accessible primary Git checkout.");
+  const listing = await git(projectPath, "worktree", "list", "--porcelain", "-z").catch(() => { throw invalidCheckout(); });
   const entry = listing.split("\0")[0];
-  if (!entry?.startsWith("worktree ")) throw new Error("Open a Git worktree to configure Factory.");
-  const repository = await realpath(entry.slice("worktree ".length));
-  const remote = canonicalGitHubRemote(await git(repository, "remote", "get-url", "origin"));
-  const push = canonicalGitHubRemote(await git(repository, "remote", "get-url", "--push", "origin"));
-  if (!remote || remote !== push) throw new Error("Factory needs the same GitHub origin for fetch and push.");
+  if (!entry?.startsWith("worktree ")) throw invalidCheckout();
+  const repository = await realpath(entry.slice("worktree ".length)).catch(() => { throw invalidCheckout(); });
+  const invalidOrigin = () => new SetupFailure("invalid-origin", "Factory needs the same GitHub origin for fetch and push.");
+  const remote = canonicalGitHubRemote(await git(repository, "remote", "get-url", "origin").catch(() => { throw invalidOrigin(); }));
+  const push = canonicalGitHubRemote(await git(repository, "remote", "get-url", "--push", "origin").catch(() => { throw invalidOrigin(); }));
+  if (!remote || remote !== push) throw invalidOrigin();
   return { repository, remote };
 }
 export async function discoverTarget(projectPath: string) {
   const { repository, remote } = await inspectRepository(projectPath);
-  const head = await git(repository, "ls-remote", "--symref", "origin", "HEAD");
+  const originUnreachable = () => new SetupFailure("origin-unreachable", "Could not read or fetch the GitHub origin.");
+  const head = await git(repository, "ls-remote", "--symref", "origin", "HEAD").catch(() => { throw originUnreachable(); });
   const branch = /^ref: refs\/heads\/([\w./-]+)\s+HEAD$/m.exec(head)?.[1];
-  if (!branch || branch.startsWith("-")) throw new Error("Could not identify the GitHub default branch.");
-  await git(repository, "check-ref-format", `refs/heads/${branch}`);
+  const noDefaultBranch = () => new SetupFailure("default-branch-unavailable", "Could not identify the GitHub default branch.");
+  if (!branch || branch.startsWith("-")) throw noDefaultBranch();
+  await git(repository, "check-ref-format", `refs/heads/${branch}`).catch(() => { throw noDefaultBranch(); });
   const scratch = `refs/software-factory/discovery/${digest(remote).slice(0, 20)}`;
-  await git(repository, "fetch", "--no-tags", "--", "origin", `+refs/heads/${branch}:${scratch}`);
+  await git(repository, "fetch", "--no-tags", "--", "origin", `+refs/heads/${branch}:${scratch}`).catch(() => { throw originUnreachable(); });
   const names = (await git(repository, "ls-tree", "-r", "--name-only", scratch, "--", ".github/workflows"))
     .split("\n").filter(name => /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(name));
   const workflows = await Promise.all(names.map(async path => ({ path, source: await git(repository, "show", `${scratch}:${path}`) })));
@@ -116,7 +134,9 @@ export function homePaths(agentDirectory = process.env.PI_CODING_AGENT_DIR || jo
       // Capacity changes must not change the state binding or replace existing worktrees.
       const binding = digest(JSON.stringify(homeSetupSchema.parse(setup)));
       const repo = digest(setup.scope.repository).slice(0, 24);
-      const pipelineModule = await realpath(join(agentDirectory, "extensions", "pipeline", "core", "pipeline.ts"));
+      const pipelineModule = await realpath(join(agentDirectory, "extensions", "pipeline", "core", "pipeline.ts")).catch(() => {
+        throw new SetupFailure("pipeline-unavailable", "Could not locate the Pi pipeline extension on Home.");
+      });
       const config: Config = {
         ...setup.target, stateFile: join(directory, `${binding}.json`), pipelineModule,
         worktrees: join(homedir(), ".worktrees", basename(setup.target.repository), "software-factory"),

@@ -27,9 +27,9 @@ test("lists, adds and removes repositories from settings without a session or co
   const rpc = {
     "repository-settings": () => Promise.resolve(snapshot),
     settings: vi.fn().mockResolvedValue({ kind: "ready", repository: "example/beta", project: "Beta", branch: "main", accounts: [{ id: "pi", name: "Pi" }] }),
-    configure: vi.fn(() => {
+    configure: vi.fn<RemoteContractClient<typeof factoryContract>["configure"]>(() => {
       snapshot = { ...snapshot, mapped: [], configured: [...snapshot.configured, { repositoryId: "beta", repository: "example/beta", branch: "main", project: "Beta", account: "Pi", state: "idle" }] };
-      return Promise.resolve({ kind: "ready" as const, accounts: [] });
+      return Promise.resolve({ kind: "ready", accounts: [] });
     }),
     "remove-repository": vi.fn(({ repositoryId }: { repositoryId: string }) => {
       snapshot = { ...snapshot, configured: snapshot.configured.filter(repo => repo.repositoryId !== repositoryId) };
@@ -41,11 +41,22 @@ test("lists, adds and removes repositories from settings without a session or co
 
   const blocked = await screen.findByRole("button", { name: "Remove example/alpha from Factory" }) as HTMLButtonElement;
   expect(blocked.disabled).toBe(true);
-  fireEvent.click(await screen.findByRole("button", { name: "Add repository" }));
-  fireEvent.click(screen.getByRole("combobox", { name: "Mapped repository" }));
-  fireEvent.click(screen.getByRole("option", { name: "beta" }));
+  async function chooseBeta() {
+    fireEvent.click(await screen.findByRole("button", { name: "Add repository" }));
+    fireEvent.click(screen.getByRole("combobox", { name: "Mapped repository" }));
+    fireEvent.click(screen.getByRole("option", { name: "beta" }));
+  }
+  rpc.settings.mockResolvedValueOnce({ kind: "missing-workflow", branch: "main", accounts: [] });
+  await chooseBeta();
+  expect((await screen.findByRole("alert")).textContent).toContain("No GitHub Actions push workflow found on “main”.");
+  expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  await chooseBeta();
   fireEvent.click(await screen.findByRole("combobox", { name: "Kaneo account" }));
   fireEvent.click(screen.getByRole("option", { name: "Pi" }));
+  rpc.configure.mockResolvedValueOnce({ kind: "pipeline-unavailable", accounts: [] });
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("could not find the Pi pipeline extension on Home");
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
   expect(rpc.settings).toHaveBeenCalledWith({ repositoryId: "beta" });

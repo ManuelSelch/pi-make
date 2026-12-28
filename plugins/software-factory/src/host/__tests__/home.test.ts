@@ -5,13 +5,13 @@ import { basename, join } from "node:path";
 import type { HostPluginContext, RemoteContractImplementation } from "@manuelselch/pi-sdk/plugins";
 import { expect, test, vi } from "vitest";
 import { factoryContract } from "../../contract.js";
-import { homePaths, repositoryId, type HomeSetup } from "../config.js";
+import { discoverTarget, homePaths, repositoryId, selectCiWorkflow, type HomeSetup } from "../config.js";
 import { createFactoryPlugin } from "../index.js";
 import { openStore } from "../state.js";
 
 vi.mock("../config.js", async importOriginal => ({
   ...await importOriginal<typeof import("../config.js")>(),
-  discoverTarget: (repository: string) => Promise.resolve({ repository, githubRepository: `example/${basename(repository)}`, branch: "main", ciWorkflow: "ci.yml" }),
+  discoverTarget: vi.fn((repository: string) => Promise.resolve({ repository, githubRepository: `example/${basename(repository)}`, branch: "main", ciWorkflow: "ci.yml" })),
 }));
 
 vi.mock("../commands.js", () => ({
@@ -104,6 +104,15 @@ test("Home isolates same-ID runs and retains other repositories when a binding i
     expect((await rpc["repository-settings"]({})).mapped).toEqual([{ repositoryId: delta.repositoryId, label: "delta" }]);
     expect(await rpc.settings({ repositoryId: delta.repositoryId })).toMatchObject({ kind: "ready", repository: "example/delta", accounts: [{ id: "worker", name: "Pi" }] });
     expect(await rpc.configure({ ...add, repositoryId: "not-a-mapping" })).toMatchObject({ kind: "needs-mapping" });
+    vi.mocked(discoverTarget).mockImplementationOnce(async () => { selectCiWorkflow([], "main"); throw new Error("Expected missing workflow"); });
+    expect(await rpc.settings({ repositoryId: delta.repositoryId })).toEqual({ kind: "missing-workflow", branch: "main", accounts: [] });
+    verify.mockRejectedValueOnce(new Error("private Kaneo request details"));
+    expect(await rpc.settings({ repositoryId: delta.repositoryId })).toEqual({ kind: "kaneo-unavailable", accounts: [] });
+    expect(await rpc.configure({ ...add, account: "removed" })).toEqual({ kind: "account-unavailable", accounts: [] });
+    await rm(pipeline, { recursive: true });
+    expect(await rpc.configure(add)).toEqual({ kind: "pipeline-unavailable", accounts: [] });
+    await mkdir(pipeline, { recursive: true });
+    await writeFile(join(pipeline, "pipeline.ts"), "");
     expect(await rpc.configure(add)).toMatchObject({ kind: "ready", account: "worker" });
     expect((await rpc["repository-settings"]({})).configured).toContainEqual(expect.objectContaining({ repository: "example/delta", account: "Pi", state: "idle" }));
     expect(await rpc["remove-repository"]({ repositoryId: beta.repositoryId })).toBe("in-use");
