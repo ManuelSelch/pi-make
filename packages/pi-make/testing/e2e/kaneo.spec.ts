@@ -33,6 +33,9 @@ test("Start work links the task, prepares a draft and reopens the existing workt
 });
 
 test("one saved repository project follows new worktrees and survives backend restart", async () => {
+  // Allow for multiple session startups and a backend restart under CI coverage.
+  test.setTimeout(30_000);
+
   const primary = await app.sessions.create({ responses: [{ prompt: "Save primary session", reply: "Primary session saved" }] });
   await app.chat.sendPrompt("Save primary session");
   await app.chat.shouldShowAssistantReply("Primary session saved");
@@ -62,6 +65,9 @@ test("one saved repository project follows new worktrees and survives backend re
 });
 
 test("saving from a worktree updates sibling sessions without changing another repository", async () => {
+  // Allow for session startups across multiple checkouts under CI coverage.
+  test.setTimeout(30_000);
+
   const primary = await app.sessions.create({ responses: [] });
   await app.kaneo.open();
   await app.kaneo.saveProject("Pi Chat");

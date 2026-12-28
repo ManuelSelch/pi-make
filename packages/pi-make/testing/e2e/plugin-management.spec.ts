@@ -6,6 +6,9 @@ test.beforeEach(async ({ page }) => { app = await PiChatBrowserDriver.start(page
 test.afterEach(async () => { await app.dispose(); });
 
 test("lists disabled plugins and restores server and browser preferences after restart", async () => {
+  // Allow for the backend restart and serial plugin lifecycles under CI coverage.
+  test.setTimeout(30_000);
+
   await app.settings.open();
   await app.settings.shouldHavePluginEnabled("Session Insights", false);
   await app.settings.shouldHavePluginEnabled("Software Factory", false);
