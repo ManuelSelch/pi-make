@@ -22,6 +22,21 @@ test("keeps agent audits scoped unless interactive cross-repository access is co
   expect(audit).toHaveBeenLastCalledWith(null, 1, 4);
 });
 
+test("investigation actions use the host repository and require consent before widening scope", async () => {
+  const investigate = vi.fn().mockResolvedValue({});
+  const host = { projectFor: async () => "app", investigate } as unknown as ReturnType<typeof createInsightsHost>;
+  const registerTool = vi.fn();
+  createInsightsSessionTools(host)({ registerTool });
+  const { execute } = registerTool.mock.calls.find(([tool]) => tool.name === "session_insights")![0];
+  const confirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const run = (args: object) => execute("id", args, undefined, undefined, { cwd: "/app", hasUI: true, ui: { confirm } });
+  await run({ action: "investigate", episode: "a" });
+  await run({ action: "timeline", operation: "edit-short", allProjects: true });
+  await run({ action: "compare", query: { terms: ["dialog"] }, allProjects: true });
+  expect(investigate.mock.calls).toEqual([["app", "investigate", { episode: "a" }], [null, "compare", { terms: ["dialog"] }]]);
+  await expect(run({ action: "compare", query: { terms: ["dialog"] }, operation: "edit-short" })).rejects.toThrow("Choose one");
+});
+
 test("confirms exact scoped evidence before the tool can submit", async () => {
   const preview = { id: "pending", model: { provider: "example", model: "model", rubric: "rubric" },
     episodes: [{ date: "2026-04-04", evidence: [{ role: "user", text: "  exact excerpt\nnot flattened" }] }] };

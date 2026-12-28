@@ -49,6 +49,7 @@ test("counts a copied operation once, associates results by branch and excludes 
   const { traces, attempts } = await local().scan(null);
   expect(traces.map(row => row.code)).toEqual(["pipeline-json"]);
   expect(attempts.map(row => row.operation)).toEqual(["pipeline-json"]);
+  expect(attempts[0]?.diagnostic).toBe("pipeline-json");
   expect(JSON.stringify({ traces, attempts })).not.toMatch(/PRIVATE_/);
 });
 
@@ -221,7 +222,10 @@ test("uses only actual intervening ancestry and emits bounded evidence ending at
     msg("other-reply", "other-result", "user", "This is broken."),
   ]);
 
-  const { overview, episodes } = await local().scan(null);
+  const { overview, episodes, observations } = await local().scan(null);
+  const approval = observations.find(row => row.reply === "Yes, go ahead")!;
+  expect(observations.find(row => row.reply === "The setup is still broken")?.parentEpisode).toBe(approval.id);
+  expect(observations.find(row => row.reply === "Why does it use fixtures?")?.parentEpisode).toBe(approval.parentEpisode);
 
   expect(overview.replies.map(row => row.counts)).toEqual([[1, 1, 0, 0, 1], [0, 0, 0, 0, 0], [0, 0, 0, 1, 0]]);
   expect(episodes).toHaveLength(4);

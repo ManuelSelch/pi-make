@@ -4,6 +4,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { type InsightsHandlers } from "../insights-contract.js";
 import type { Suggestion } from "../analysis-contract.js";
 import { buildEngine, type Verdict } from "./insights-engine.js";
+import { investigate, type InvestigationAction } from "./insights-investigation.js";
 import { createInsightsJev } from "./insights-jev.js";
 import { createInsightsSource } from "./insights-local.js";
 import { createInsightsReview } from "./insights-review.js";
@@ -98,6 +99,16 @@ export function createInsightsHost(apiKey?: string) {
   };
   return {
     handlers, projectFor,
+    async investigate(project: string | null, action: InvestigationAction, input: unknown) {
+      const { observations, attempts, traces, episodes, overview } = await scan(project);
+      const { start, end } = overview.current;
+      let findings: Verdict[] = [];
+      let warning: string | null = null;
+      try {
+        findings = getReview().verdicts(episodes).map(({ episode, outcome, pattern }) => ({ id: episode.id, outcome, pattern }));
+      } catch { warning = "Saved Jev reviews unavailable. Local observations only."; }
+      return { start, end, warning, ...investigate({ observations, attempts, traces, findings, start, end }, action, input) };
+    },
     async audit(project: string | null, page: number, limit: number) {
       const { analysis, leads, eligible } = await report(project);
       const start = (page - 1) * limit;

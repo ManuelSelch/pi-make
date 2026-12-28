@@ -8,6 +8,7 @@ type Decision = "approved" | "revision" | "question" | "other";
 interface TurnText { request: string; assistant: string; reply: string }
 export interface Proposal { id: string; kind: string; decision: Decision; revised: boolean; discussed?: boolean }
 export interface AnalysisObservation extends TurnText {
+  parentEpisode?: string;
   id: string; project: Label; worktree: Label; session: Label; date: string; source: string; matched: boolean; proposal?: Proposal;
 }
 export interface Policy { minimumSessions: number; phrases: Partial<Record<Signal, string[]>> }
