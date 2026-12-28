@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HostPluginContext } from "@manuelselch/pi-sdk/plugins";
 import { createTokenUsageHost, tokenUsagePlugin } from "../index.js";
 import { activityContract } from "../../activity/contract.js";
+import type { UsageSnapshot } from "../../contract.js";
 import type { StatsIndex } from "../../vendor/pi-stats/types.js";
 
 const NOW = Date.now();
@@ -23,11 +24,8 @@ function index(sessions: StatsIndex["sessions"]): StatsIndex {
   };
 }
 
-interface SnapshotValue {
-  ranges: { all: { totals: { calls: number }; seriesTotal: { project: number } } };
-}
 type Implementation = {
-  snapshot(input: { refresh: boolean }): Promise<{ ok: boolean; value?: SnapshotValue; error?: { code: string; message: string } }>;
+  snapshot(input: { refresh: boolean }): Promise<{ ok: boolean; value?: UsageSnapshot; error?: { code: string; message: string } }>;
 };
 
 async function setup(scanner: { scan(refresh: boolean): Promise<StatsIndex> }, repositoryRoot: (cwd: string) => Promise<string | null> = async (cwd) => cwd) {
@@ -66,6 +64,22 @@ describe("token-usage host", () => {
     const result = await implementation.snapshot({ refresh: false });
 
     expect(result.value?.ranges.all.seriesTotal.project).toBe(1);
+  });
+
+  it("includes removed sibling worktree usage in the repository's project series", async () => {
+    const implementation = await setup(
+      { scan: async () => index([session("/git/pi-chat"), session("/git/pi-chat-worktrees/feat-home-layout"), session("/git/pi-chat-worktrees/feat-old/src")]) },
+      async (cwd) => cwd === "/git/pi-chat" ? cwd : null,
+    );
+
+    const result = await implementation.snapshot({ refresh: false });
+
+    const range = result.value?.ranges["7d"];
+    expect(range?.seriesTotal.project).toBe(1);
+    expect(range?.series.project).toMatchObject([{ key: "/git/pi-chat", label: "pi-chat" }]);
+    const project = range!.series.project[0]!;
+    expect(project.tokens.reduce((sum, tokens) => sum + tokens, 0)).toBe(33);
+    expect(project.cost.reduce((sum, cost) => sum + cost, 0)).toBeCloseTo(0.3);
   });
 
   it("reports a scan failure as a contract error", async () => {

@@ -60,6 +60,35 @@ describe("projectKeysByCwd", () => {
     expect(keys.get("/Users/u/.worktrees/other/feat-x")).toBe("/Users/u/.worktrees/other");
   });
 
+  it("uses the sibling repository's canonical root even without a session there", async () => {
+    const worktree = "/git/pi-chat-worktrees/feat-removed/src";
+    const lookup = { repositoryRoot: async (cwd: string) => cwd === "/git/pi-chat" ? "/canonical/pi-chat" : null };
+
+    const keys = await projectKeysByCwd(index([worktree]), lookup);
+
+    expect(keys.get(worktree)).toBe("/canonical/pi-chat");
+  });
+
+  it("groups removed sibling worktrees without merging a different repository of the same name", async () => {
+    const worktrees = ["/git/pi-chat-worktrees/feat-one", "/git/pi-chat-worktrees/feat-two/src"];
+    const otherRepo = "/elsewhere/pi-chat";
+    const lookup = { repositoryRoot: async (cwd: string) => cwd === otherRepo ? cwd : null };
+
+    const keys = await projectKeysByCwd(index([...worktrees, otherRepo]), lookup);
+
+    expect(worktrees.map((cwd) => keys.get(cwd))).toEqual(["/git/pi-chat", "/git/pi-chat"]);
+    expect(keys.get(otherRepo)).toBe(otherRepo);
+  });
+
+  it("prefers a live worktree's Git repository over the sibling naming convention", async () => {
+    const worktree = "/git/pi-chat-worktrees/feat-live";
+    const lookup = { repositoryRoot: async (cwd: string) => cwd === worktree ? "/actual/repo" : null };
+
+    const keys = await projectKeysByCwd(index([worktree]), lookup);
+
+    expect(keys.get(worktree)).toBe("/actual/repo");
+  });
+
   it("keeps a path outside a worktree and repository", async () => {
     const keys = await projectKeysByCwd(index(["/tmp/scratch"]), { repositoryRoot: async () => null });
 
