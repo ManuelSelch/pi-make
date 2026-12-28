@@ -295,16 +295,19 @@ function currentStreak(active: ReadonlySet<string>, now: number): number {
 
 /** Pure aggregation of flat usage points into the panel's per-range view model. */
 export function aggregateUsage(points: readonly UsagePoint[], meta: UsageMeta, now: number): UsageSnapshot {
-  const today = startOfLocalDay(now);
+  let earliest = points[0]?.timestamp ?? startOfLocalDay(now);
+  const activeDays = new Set<string>();
+  for (const point of points) {
+    earliest = Math.min(earliest, point.timestamp);
+    if (totalTokens(point.usage) > 0) activeDays.add(localDayKey(point.timestamp));
+  }
+
   const ranges: Record<RangeKey, Bucket[]> = {
     today: hourBuckets(now),
     "7d": dayBuckets(now, 7).map((bucket) => ({ ...bucket, label: new Date(bucket.start).toLocaleDateString("en-US", { weekday: "short" }) })),
     "30d": dayBuckets(now, 30),
-    all: allBuckets(now, points.length ? Math.min(...points.map((point) => point.timestamp)) : today),
+    all: allBuckets(now, earliest),
   };
-
-  const activeDays = new Set<string>();
-  for (const point of points) if (totalTokens(point.usage) > 0) activeDays.add(localDayKey(point.timestamp));
 
   return {
     ranges: {

@@ -95,6 +95,19 @@ describe("aggregateUsage", () => {
     expect(snapshot.meta).toMatchObject({ sessionCount: 1, currentStreak: 1 });
   });
 
+  it("includes the oldest point and all totals for large unsorted histories", () => {
+    const count = 150_000;
+    const recent = point({ timestamp: NOW });
+    const oldest = point({ timestamp: NOW - 200 * 86_400_000 });
+    const points = Array.from({ length: count }, (_, index) => index === count - 2 ? oldest : recent);
+
+    const snapshot = aggregateUsage(points, META, NOW);
+
+    expect(snapshot.ranges.all.totals.calls).toBe(count);
+    expect(snapshot.ranges.all.series.model[0]?.tokens[0]).toBe(110);
+    expect(snapshot.ranges["30d"].totals.calls).toBe(count - 1);
+  });
+
   it("ignores points older than the range window", () => {
     const snapshot = aggregateUsage([point({ timestamp: NOW - 40 * 86_400_000 })], META, NOW);
 
