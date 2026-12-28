@@ -20,7 +20,7 @@ const state = task.extend({
   worktree: z.string().optional(), sessionId: z.string().optional(), sessionPath: z.string().optional(),
   turn: z.enum(["implement", "merge"]).optional(), inTurn: z.boolean().optional(), report: reportSchema.optional(),
   request: z.string().optional(), answer: z.string().optional(),
-  issue: z.enum(["local", "ci", "merge", "question", "approval", "review"]).optional(),
+  issue: z.enum(["local", "ci", "merge", "question", "paused", "approval", "review"]).optional(),
   returnedFrom: z.enum(["Merge", "Local checks", "Approval", "CI on main"]).optional(),
   candidate: z.object({ sha: z.string().regex(/^[a-f0-9]{40,64}$/), base: z.string().regex(/^[a-f0-9]{40,64}$/) }).optional(),
   ciUrl: z.string().url().optional(), ciStarted: z.number().optional(), reason: z.string().optional(), pipelineBusySince: z.number().optional(),

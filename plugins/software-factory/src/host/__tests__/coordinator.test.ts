@@ -169,7 +169,8 @@ test("recovers an interrupted turn without replay and isolates an unrelated run 
   f.restart();
   await f.tick(6);
   expect(prompt.mock.calls.map(([id]) => id)).toEqual(["3"]);
-  expect(f.runs.map(run => run.step)).toEqual(["review", "implement", "approval"]);
+  expect(f.runs.map(run => run.step)).toEqual(["blocked", "implement", "approval"]);
+  expect(f.control.board().active.find(run => run.id === "1")?.issue).toBe("paused");
 });
 
 test("serializes approvals on one target, rechecks a moved base, and does not wait for CI", async () => {
@@ -430,6 +431,38 @@ test("a question accepts one exact reply while the turn is still running, then r
   expect(prepare).toHaveBeenCalledTimes(1);
   expect(f.ports.prompt).toHaveBeenNthCalledWith(2, "session", expect.stringContaining(reply), expect.any(AbortSignal), true);
   expect(f.control.board().active[0]?.issue).toBe("approval");
+  expect(f.push).not.toHaveBeenCalled();
+});
+
+test("a turn without a report pauses and repeated interruptions can resume the same run in chat", async () => {
+  const f = fixture();
+  const record = vi.fn();
+  const prompt = vi.fn<Ports["prompt"]>()
+    .mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error("connection dropped again"))
+    .mockImplementationOnce(async id => { expect(await f.control.report(id, { kind: "ready" })).toBe(true); });
+  f.ports.prompt = prompt;
+  await f.start(3);
+  expect(f.control.board().active[0]).toMatchObject({ id: "id", issue: "paused", reason: "Paused — continue in session." });
+  expect(await f.control.report("session", { kind: "ready" })).toBe(false);
+  expect(await f.control.answer("other", "/other", "continue", record)).toBe(false);
+
+  // Simulate reopening the saved session after a server restart.
+  f.restart();
+  f.ports.session = async run => ({ sessionId: run.sessionId!, sessionPath: run.sessionPath });
+  expect(await f.control.answer("reopened", "/saved", "Continue from here", record)).toBe(true);
+  expect(f.control.board().active[0]?.replyQueued).toBe(true);
+  await f.tick(3);
+  expect(f.control.board().active[0]?.issue).toBe("paused");
+  expect(await f.control.answer("reopened", "/saved", "Try again", record)).toBe(true);
+  await f.tick(6);
+
+  expect(record.mock.calls).toEqual([["Continue from here"], ["Try again"]]);
+  expect(prompt).toHaveBeenNthCalledWith(2, "reopened", expect.stringContaining("Continue from here"), expect.any(AbortSignal), true);
+  expect(prompt).toHaveBeenNthCalledWith(3, "reopened", expect.stringContaining("Try again"), expect.any(AbortSignal), true);
+  expect(f.runs).toMatchObject([{ id: "id", sessionPath: "/saved", worktree: "/work", attempts: 0 }]);
+  expect(f.control.board().active[0]?.issue).toBe("approval");
+  expect(f.checked).toHaveBeenCalledTimes(1);
   expect(f.push).not.toHaveBeenCalled();
 });
 

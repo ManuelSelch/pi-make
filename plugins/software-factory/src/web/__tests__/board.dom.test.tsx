@@ -23,6 +23,16 @@ test("question state moves the active dot above Implementing and links only to t
   expect(openSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "pi-session" }));
 });
 
+test("an interrupted turn is surfaced in Needs attention with a link to continue in the same session", () => {
+  const openSession = vi.fn();
+  render(<MantineProvider env="test"><FactoryBoard board={board([{ ...run, issue: "paused", reason: "Paused — continue in session." }])} openSession={openSession}/></MantineProvider>);
+  expect(screen.getByText("Needs attention")).not.toBeNull();
+  expect(screen.getByText("Paused — continue in session.")).not.toBeNull();
+  expect(screen.getByText("Worker idle")).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Open session to continue" }));
+  expect(openSession).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "pi-session" }));
+});
+
 test("a queued reply replaces the blocked step, then the same run shows Implementing", () => {
   const view = (active: Board["active"]) => <MantineProvider env="test"><FactoryBoard board={board(active)}/></MantineProvider>;
   const { rerender } = render(view([{ ...run, replyQueued: true }]));

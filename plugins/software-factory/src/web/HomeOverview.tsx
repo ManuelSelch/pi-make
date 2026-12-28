@@ -41,9 +41,9 @@ function Handoff({ repo, run, openReview, openSession, retryChecks }: Entry & Ac
   const canOpen = Boolean(run.sessionId || run.sessionPath);
   const action = run.issue === "approval" ? { label: "Review code", icon: IconFileCheck, run: () => openReview(repo, run) }
     : run.canRetryChecks ? { label: "Retry local checks", icon: IconRefresh, run: () => { void retry(); } }
-    : canOpen ? { label: run.issue === "question" ? "Open agent discussion" : "Open session for review", icon: IconArrowUpRight, run: () => openSession(run) }
+    : canOpen ? { label: run.issue === "question" ? "Open agent discussion" : run.issue === "paused" ? "Open session to continue" : "Open session for review", icon: IconArrowUpRight, run: () => openSession(run) }
     : undefined;
-  const copy = <span className="sf-home-handoff-copy"><strong>{run.title}</strong><small>{action?.label ?? (run.issue === "question" ? "Question" : "Needs review")} / {repo.repository}</small></span>;
+  const copy = <span className="sf-home-handoff-copy"><strong>{run.title}</strong><small>{run.issue === "paused" ? "Paused — continue in session" : action?.label ?? (run.issue === "question" ? "Question" : "Needs review")} / {repo.repository}</small></span>;
   return <li>
     {action ? <UnstyledButton type="button" className="sf-home-handoff-row" aria-label={`${action.label}: ${run.title} (${repo.repository} ${run.ticket})`}
       aria-busy={retrying || undefined} disabled={retrying} onClick={action.run}>

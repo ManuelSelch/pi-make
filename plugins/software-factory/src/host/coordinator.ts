@@ -40,6 +40,8 @@ const checkUnavailable = "The approved Pi pipeline could not run. Check its setu
 const checkBusy = "The local pipeline is still busy. Retry local checks after the other run finishes.";
 const checkoutChanged = "The worktree changed after the candidate was saved. Inspect it before retrying.";
 const busyWaitMs = 5 * 60_000;
+const pausedReason = "Paused — continue in session.";
+const acceptsReply = (issue: Run["issue"]) => issue === "question" || issue === "paused";
 
 function canRetryChecks(run: Run) {
   // The earlier pre-push handoff (including PIC-33) already stores this exact reason.
@@ -85,7 +87,7 @@ export function createCoordinator(ports: Ports) {
     Object.assign(run, fields, { step, since: Date.now() });
     await save();
   };
-  const handoff = (run: Run, reason: string, isQuestion = false) => move(run, "handoff", { reason, issue: isQuestion ? "question" : "review", inTurn: false });
+  const handoff = (run: Run, reason: string, issue: "question" | "paused" | "review" = "review") => move(run, "handoff", { reason, issue, inTurn: false });
   async function rejectReply(run: Run, reason: string, delivered = false) {
     await accepting.get(run);
     if (ended(run) || run.step === "cancelling") return;
@@ -93,7 +95,7 @@ export function createCoordinator(ports: Ports) {
     await move(run, "review", { issue: "review", reason, answer: undefined, inTurn: false });
   }
   const awaitingReply = (run: Run) => (run.inTurn && run.report?.kind === "question") ||
-    (run.issue === "question" && (run.step === "handoff" || run.step === "blocked"));
+    (acceptsReply(run.issue) && (run.step === "handoff" || run.step === "blocked"));
   async function stillOwned(run: Run) {
     const task = await ports.tracker.lookup(run.id);
     if (task.status === rules.progress && task.assigneeId === rules.factory) return true;
@@ -139,7 +141,7 @@ export function createCoordinator(ports: Ports) {
         if (current.status === rules.review && current.assigneeId === rules.factory) await tracker.assign(run.id, rules.reviewer, rules.review, rules.factory);
         else if (current.status !== rules.review || current.assigneeId !== rules.reviewer)
           return rejectReply(run, "The reviewer or status changed in Kaneo.");
-        return move(run, run.issue === "question" ? run.answer ? "resume" : "blocked" : run.issue === "approval" ? "approval" : "review", { reviewerOwns: true });
+        return move(run, acceptsReply(run.issue) ? run.answer ? "resume" : "blocked" : run.issue === "approval" ? "approval" : "review", { reviewerOwns: true });
       }
       case "resume": {
         const current = await tracker.lookup(run.id);
@@ -169,8 +171,8 @@ export function createCoordinator(ports: Ports) {
     switch (run.step) {
       case "implement": {
         if (run.inTurn) {
-          if (run.report?.kind === "question") return handoff(run, "The Pi session has a question for you.", true);
-          return handoff(run, "The server was interrupted during a Pi turn. Review the saved session before continuing.");
+          if (run.report?.kind === "question") return handoff(run, "The Pi session has a question for you.", "question");
+          return handoff(run, pausedReason, "paused");
         }
         const answer = run.answer;
         try {
@@ -192,14 +194,16 @@ export function createCoordinator(ports: Ports) {
           await ports.prompt(session.sessionId, `${kickoff}\n\n${request}`, signal, ...(answer ? [true] as const : []));
         } catch {
           if (interrupted()) return;
+          if (run.inTurn && !run.report) return handoff(run, pausedReason, "paused");
           const reason = "The Pi session or checkout could not complete its turn. Inspect the worktree and session.";
           if (answer || run.answer) return rejectReply(run, reason, !!answer);
           return handoff(run, reason);
         }
         if (interrupted()) return;
         const report = run.report as Report | undefined;
-        if (report?.kind === "question") return handoff(run, "The Pi session has a question for you.", true);
-        if (report?.kind !== "ready") return handoff(run, report?.detail ?? "The Pi turn ended without a factory result.");
+        if (!report) return handoff(run, pausedReason, "paused");
+        if (report.kind === "question") return handoff(run, "The Pi session has a question for you.", "question");
+        if (report.kind === "blocker") return handoff(run, report.detail);
         return move(run, "merge", { inTurn: false, report: undefined, request: undefined });
       }
       case "merge": {
@@ -443,11 +447,11 @@ export function createCoordinator(ports: Ports) {
     },
     async answer(id: string, path: string | undefined, answer: string, record: (text: string) => void) {
       const run = ports.runs.find(item => !ended(item) && (item.sessionId === id || (path && item.sessionPath === path)) &&
-        (awaitingReply(item) || item.answer || (item.step === "cancelling" && item.issue === "question")));
+        (awaitingReply(item) || item.answer || (item.step === "cancelling" && acceptsReply(item.issue))));
       if (!run || !answer.trim()) return false;
       if (stopped()) throw new Error("Factory is unavailable and could not accept your reply.");
       if (run.step === "cancelling") throw new Error("The Factory run is being cancelled and cannot accept a reply.");
-      if (run.answer || accepting.has(run)) throw new Error("A Factory reply is already queued for this question.");
+      if (run.answer || accepting.has(run)) throw new Error("A Factory reply is already queued for this run.");
       let recorded!: () => void;
       accepting.set(run, new Promise(resolve => { recorded = resolve; }));
       const blocked = run.step === "blocked";
@@ -458,7 +462,7 @@ export function createCoordinator(ports: Ports) {
         record(answer);
       } catch (error) {
         run.answer = undefined;
-        if (run.step === "resume" && run.issue === "question") run.step = "blocked";
+        if (run.step === "resume" && acceptsReply(run.issue)) run.step = "blocked";
         if (!stopped()) await save();
         throw error;
       } finally { accepting.delete(run); recorded(); }
@@ -478,12 +482,12 @@ export function createCoordinator(ports: Ports) {
           ...task(run), phase: run.answer ? "Implementing" : canRetryChecks(run) || run.resumeTo === "check" || run.reason === checkoutChanged ? "Local checks" : run.issue === "merge" ? "Merge" : visiblePhase[run.step] ?? (run.ciUrl ? "CI on main" : run.turn === "merge" ? "Merge" : "Implementing"), since: run.since,
           ...(run.step === "cancelling" ? { cancelling: true, ...(run.confirmPush ? { phase: "Push" as const, confirmingPush: true } : {}) } :
             run.answer && (run.step !== "implement" || run.inTurn) ? { replyQueued: true } :
-            !run.answer && awaitingReply(run) ? { issue: "question" as const } :
+            !run.answer && awaitingReply(run) ? { issue: run.issue === "paused" ? "paused" as const : "question" as const } :
             run.issue && run.issue !== "question" && (run.issue !== "approval" || run.step === "approval") ? { issue: run.issue } : {}),
           ...(run.step === "implement" && run.returnedFrom ? { returnedFrom: run.returnedFrom } : {}),
           ...links(run),
           ...(run.step === "check" && run.pipelineBusySince !== undefined ? { reason: "Waiting for the local pipeline to become available." } :
-            !run.answer && (run.step === "review" || run.step === "resume" || run.step === "merge") && run.reason ? { reason: run.reason.split("\n")[0]?.slice(0, 800) } : {}),
+            !run.answer && (run.step === "review" || run.step === "resume" || run.step === "merge" || run.issue === "paused") && run.reason ? { reason: run.reason.split("\n")[0]?.slice(0, 800) } : {}),
           ...(canRetryChecks(run) ? { canRetryChecks: true } : {}),
         })),
         recent: ports.runs.filter(run => ended(run) && !run.hidden).sort((a, b) => b.since - a.since).map(run => ({

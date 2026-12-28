@@ -7,7 +7,7 @@ export const boardSchema = z.object({
   status: z.enum(["unconfigured", "other-repo", "ready", "unavailable"]),
   branch: z.string(),
   active: z.array(task.extend({
-    phase: z.enum(phases), since: z.number(), issue: z.enum(["local", "ci", "merge", "question", "approval", "review"]).optional(),
+    phase: z.enum(phases), since: z.number(), issue: z.enum(["local", "ci", "merge", "question", "paused", "approval", "review"]).optional(),
     returnedFrom: z.enum(["Merge", "Local checks", "Approval", "CI on main"]).optional(),
     replyQueued: z.boolean().optional(), cancelling: z.boolean().optional(), confirmingPush: z.boolean().optional(), canRetryChecks: z.boolean().optional(),
     reason: z.string().max(800).optional(), sessionId: z.string().optional(), sessionPath: z.string().optional(), ciUrl: z.string().url().optional(),

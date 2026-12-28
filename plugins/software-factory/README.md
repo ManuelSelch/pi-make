@@ -7,6 +7,7 @@
 - Started runs progress on the server without further reloads. Factory uses a task worktree, integrates the candidate, runs the approved local Pi pipeline, and pauses for review. A green local run does not publish.
 - **Review changes** shows the checked commit and target. **Approve push** authorizes only that SHA and base. **Request changes** sends feedback back to the same Pi session. A changed candidate or remote base requires fresh checks and approval.
 - Use the Factory session icon to answer questions or give mockup feedback in chat, even while Kaneo handoff is in progress. Your reply appears once in the transcript. Both boards show **Reply queued** until a worker can resume the same session, then **Implementing**. Rejections appear in that session.
+- If a turn ends without a result, Factory releases the worker and shows **Paused — continue in session**. Open the same session and send a message to queue a new turn for the same run and worktree. A resumed turn that stops without a result can be resumed again.
 - Messages during an active turn steer it unless the Factory is awaiting a reply. Mockup approval in chat resumes implementation; it never replaces the checked candidate’s explicit publish approval. Question and reply text are not in the board RPC.
 
 ## Set up on Home

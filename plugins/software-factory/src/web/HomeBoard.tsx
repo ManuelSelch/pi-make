@@ -11,7 +11,7 @@ const statuses = ["All statuses", "Needs attention", "In progress", "Queued", "R
 const columns = ["Implementing", "Merge / checks", "Approval", "Push / CI", "Done"];
 export const homeStage = { Queued: 0, Implementing: 0, Merge: 1, "Local checks": 1, Approval: 2, Push: 3, "CI on main": 3, Done: 4 };
 const returnLabels = { Merge: "Merge conflict", "Local checks": "Fixing local checks", Approval: "Changes requested", "CI on main": "Fixing CI failure" };
-export const needsAttention = (run: HomeRun) => run.issue === "approval" || run.issue === "question" || run.issue === "review";
+export const needsAttention = (run: HomeRun) => run.issue === "approval" || run.issue === "question" || run.issue === "paused" || run.issue === "review";
 const repoFilterDefault = "all";
 
 export type HomeBoardProps = {
@@ -57,13 +57,13 @@ function RunLane({ repo, run, openReview, openSession, retryChecks, runAction }:
     <div className="sf-home-lane-label">
       <RunLabel repository={repo.repository} run={run}/>
       {run.replyQueued && <Text size="xs" c="dimmed" role="status">Reply queued</Text>}
-      {(run.issue === "question" || run.issue === "review") && <Text size="xs" c="dimmed">{run.issue === "question" ? "Question" : run.canRetryChecks ? "Checks blocked" : "Needs review"}</Text>}
+      {(run.issue === "question" || run.issue === "paused" || run.issue === "review") && <Text size="xs" c="dimmed">{run.issue === "question" ? "Question" : run.issue === "paused" ? "Paused — continue in session" : run.canRetryChecks ? "Checks blocked" : "Needs review"}</Text>}
       <CancellationStatus run={run}/>
       {retryFailed && <Text size="xs" c="orange" role="status">Could not queue local checks.</Text>}
       <Group gap={2} className="sf-home-actions" wrap="nowrap">
         {ready && run.issue === "approval" && <ActionIcon variant="subtle" aria-label={`Review changes: ${run.ticket}`} onClick={() => openReview(repo, run)}><IconFileCheck size={17}/></ActionIcon>}
         {ready && run.canRetryChecks && <ActionIcon variant="subtle" color="orange" loading={retrying} aria-label={`Retry local checks: ${run.ticket}`} onClick={() => { void retry(); }}><IconRefresh size={17}/></ActionIcon>}
-        {(run.sessionId || run.sessionPath) && <ActionIcon variant="subtle" color="gray" aria-label={`${run.issue === "question" ? "Open session to answer" : "Open session"}: ${run.ticket}`} onClick={() => openSession(run)}><IconArrowUpRight size={17}/></ActionIcon>}
+        {(run.sessionId || run.sessionPath) && <ActionIcon variant="subtle" color="gray" aria-label={`${run.issue === "question" ? "Open session to answer" : run.issue === "paused" ? "Open session to continue" : "Open session"}: ${run.ticket}`} onClick={() => openSession(run)}><IconArrowUpRight size={17}/></ActionIcon>}
         {runAction && <RunMenu run={run} repository={repo.repository} submit={action => runAction(repo, action, run.id)}/>}
       </Group>
     </div>

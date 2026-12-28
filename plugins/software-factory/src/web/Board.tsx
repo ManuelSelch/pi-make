@@ -59,7 +59,7 @@ function RunCard({ run, openSession, openReview, retryChecks, runAction }: Omit<
     <Group justify="space-between" gap="xs">
       <Text size="xs" ff="monospace" c="dimmed">{run.ticket}</Text>
       <Group gap={2} wrap="nowrap">
-        {canOpen && <ActionIcon variant="subtle" color="gray" size="sm" onClick={() => openSession(run)} aria-label={run.issue === "question" ? "Open session to answer" : "Open session"}><IconArrowUpRight size={15}/></ActionIcon>}
+        {canOpen && <ActionIcon variant="subtle" color="gray" size="sm" onClick={() => openSession(run)} aria-label={run.issue === "question" ? "Open session to answer" : run.issue === "paused" ? "Open session to continue" : "Open session"}><IconArrowUpRight size={15}/></ActionIcon>}
         {runAction && <RunMenu run={run} submit={action => runAction(action, run.id)}/>}
       </Group>
     </Group>
@@ -75,7 +75,7 @@ function RunCard({ run, openSession, openReview, retryChecks, runAction }: Omit<
   </Paper>;
 }
 export function FactoryBoard({ board, openSession, openReview, retryChecks, runAction }: Props) {
-  const needsAttention = (run: Run) => run.issue === "question" || run.issue === "review" || run.issue === "approval";
+  const needsAttention = (run: Run) => run.issue === "question" || run.issue === "paused" || run.issue === "review" || run.issue === "approval";
   const inFlight = board.active.filter(run => !needsAttention(run));
   const needsYou = board.active.filter(needsAttention);
   return <section className="sf-panel h-full min-h-0 overflow-auto px-4 pb-8 pt-5" aria-label="Software Factory">
