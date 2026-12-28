@@ -25,7 +25,7 @@
 
 - Open the run’s menu on Home or in its session transcript and choose **Cancel run**. This stops further dispatch for that run, requests a stop of its agent or local checks, and leaves other runs enabled. Unclaimed tasks in the queue are not Factory runs yet.
 - An in-flight push is not interrupted. Factory checks whether its candidate reached the target branch before showing the cancellation outcome. It retries an unavailable remote without holding the worker once the push process settles. It does not revert commits or stop GitHub CI.
-- **Cancelled** runs keep their session and worktree. They are not picked up again automatically, even if the Kaneo card goes back to Todo. Cancellation does not move or reassign the Kaneo card. Run history is currently hidden on Home; stored history and dispatch records are retained.
+- **Cancelled** runs keep their session and worktree. They are not picked up again automatically, even if the Kaneo card goes back to Todo. Cancellation does not move or reassign the Kaneo card. Run history is currently hidden on Home; stored history and dispatch records are retained. Restarting a cancelled run creates a separate attempt for the same ticket and preserves the cancelled attempt.
 
 ## Publishing and recovery
 

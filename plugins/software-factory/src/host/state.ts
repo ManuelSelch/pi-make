@@ -40,8 +40,9 @@ const state = task.extend({
   taskBrief: z.string().optional(),
 });
 export type Run = z.infer<typeof state>;
+export const runId = (run: Run) => run.attemptId ?? run.id;
 const stateFile = z.object({ binding: z.string(), runs: z.array(state).refine(runs =>
-  new Set(runs.map(run => run.id)).size === runs.length, "Duplicate Factory runs.") });
+  new Set(runs.map(runId)).size === runs.length, "Duplicate Factory runs.") });
 
 export async function writePrivateJson(file: string, body: string) {
   await mkdir(dirname(file), { recursive: true, mode: 0o700 });

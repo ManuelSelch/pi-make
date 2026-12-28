@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Board, CheckSummary } from "../contract.js";
 import { defaultWorkerLimit } from "./config.js";
-import type { Report, Run } from "./state.js";
+import { runId, type Report, type Run } from "./state.js";
 
 type Task = Board["queue"][number];
 type Candidate = NonNullable<Run["candidate"]>;
@@ -37,7 +37,6 @@ export interface Ports {
 const visiblePhase: Partial<Record<Run["step"], Phase>> = {
   claim: "Queued", implement: "Working", merge: "Merge", check: "Local checks", stage: "Branch CI", approval: "Branch CI", push: "Push", ci: "CI on main", complete: "CI on main",
 };
-const runId = (run: Run) => run.attemptId ?? run.id;
 const ended = (run: Run) => run.step === "done" || run.step === "cancelled";
 const sameCandidate = (a: Candidate, b: Candidate) => a.sha === b.sha && a.base === b.base;
 const verified = (run: Run) => run.candidate && run.localCheck?.summary && run.localCheck.configFingerprint && sameCandidate(run.candidate, run.localCheck);
