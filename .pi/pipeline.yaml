@@ -8,26 +8,70 @@ suites:
     cwd: .
     timeoutSeconds: 300
     auto: after-agent
+    paths:
+      - package.json
+      - package-lock.json
+      - packages
+      - plugins
+      - config
+      - scripts/clean-dist.mjs
+      - scripts/plugin-catalog.mjs
+      - scripts/plugin-workspaces.mjs
+      - scripts/run-plugins.mjs
+      - scripts/verify-plugin-package.mjs
+      - scripts/verify-protocol.mjs
   lint:
     command: [npm, run, lint]
     cwd: .
     timeoutSeconds: 300
     auto: after-agent
+    paths:
+      - package.json
+      - package-lock.json
+      - packages/pi-make
+      - packages/code-review
+      - plugins
+      - config
+      - scripts/plugin-workspaces.mjs
+      - scripts/run-plugins.mjs
   architecture:
     command: [npm, run, verify:architecture]
     cwd: .
     timeoutSeconds: 60
     auto: after-agent
+    paths:
+      - package.json
+      - package-lock.json
+      - packages/pi-server
   tooling:
     command: [npm, run, test:tooling]
     cwd: .
     timeoutSeconds: 300
     auto: after-agent
+    paths:
+      - package.json
+      - package-lock.json
+      - packages
+      - plugins
+      - config
+      - scripts
+      - sonar-project.properties
+      - .github/workflows/tests.yml
   unit:
     command: [env, NODE_ENV=test, npm, test]
     cwd: .
     timeoutSeconds: 300
     auto: after-agent
+    paths:
+      - package.json
+      - package-lock.json
+      - packages
+      - plugins
+      - config
+      - scripts/clean-dist.mjs
+      - scripts/plugin-catalog.mjs
+      - scripts/plugin-workspaces.mjs
+      - scripts/run-plugins.mjs
   packages:
     cwd: .
     timeoutSeconds: 600
@@ -41,13 +85,47 @@ suites:
         command: [npm, run, verify:packages]
       protocol:
         command: [npm, run, verify:protocol]
+    paths:
+      - package.json
+      - package-lock.json
+      - packages/pi-sdk-typescript
+      - packages/code-review
+      - packages/pi-server
+      - plugins
+      - config
+      - scripts/clean-dist.mjs
+      - scripts/plugin-catalog.mjs
+      - scripts/plugin-workspaces.mjs
+      - scripts/run-plugins.mjs
+      - scripts/verify-plugin-package.mjs
+      - scripts/verify-protocol.mjs
   e2e:
     command: [npm, run, test:e2e]
     cwd: .
     timeoutSeconds: 600
     auto: manual
+    paths:
+      - package.json
+      - package-lock.json
+      - packages
+      - plugins
+      - config
+      - scripts/clean-dist.mjs
+      - scripts/plugin-catalog.mjs
+      - scripts/plugin-workspaces.mjs
+      - scripts/run-plugins.mjs
   production-smoke:
     command: [npm, run, test:production-smoke]
     cwd: .
     timeoutSeconds: 300
     auto: manual
+    paths:
+      - package.json
+      - package-lock.json
+      - packages
+      - plugins
+      - config
+      - scripts/clean-dist.mjs
+      - scripts/plugin-catalog.mjs
+      - scripts/plugin-workspaces.mjs
+      - scripts/run-plugins.mjs

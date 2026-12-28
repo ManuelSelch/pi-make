@@ -12,7 +12,8 @@
 
 ## Verification
 
-- Run the root Pi pipeline for lint, architecture, tooling, build, Chat tests, SDK/plugin/Server typing/tests, isolated tarball consumers, protocol drift, browser tests and production restart smoke.
+- Run `/pipeline run --affected origin/main` to check only suites whose configured paths changed since the branch's merge base, including local edits. Changing [`.pi/pipeline.yaml`](../.pi/pipeline.yaml) selects every suite.
+- `/pipeline run all` runs the full local pipeline. Path filters do not change after-agent scheduling or GitHub Actions.
 - `npm run verify:architecture` runs the [Server diagram contract](../packages/pi-server/docs/ARCHITECTURE.md#diagram-contract-and-verification), also checked in CI. It needs no build.
 - Build once with `npm run build` before running individual verification suites; repeat only when inputs change. Focused commands: `npm test -- <filter>`, `npm run test:packages`, `npm run verify:packages`, `npm run verify:protocol`, `npm run test:e2e`, `npm run test:production-smoke`.
 - After installing dependencies, run `./node_modules/.bin/playwright install chromium` from the root to install Chromium for browser tests.
