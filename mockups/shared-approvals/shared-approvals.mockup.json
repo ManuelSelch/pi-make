@@ -1,0 +1,23 @@
+{
+  "label": "Shared mockup approvals",
+  "revision": "1",
+  "status": "approved",
+  "approvedVariant": "desktop",
+  "variants": [
+    {
+      "value": "desktop",
+      "label": "Desktop"
+    }
+  ],
+  "states": [
+    {
+      "value": "populated",
+      "label": "Review cycles"
+    },
+    {
+      "value": "empty",
+      "label": "No cycles"
+    }
+  ],
+  "toggles": []
+}

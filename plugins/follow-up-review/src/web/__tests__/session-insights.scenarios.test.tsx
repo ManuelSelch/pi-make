@@ -42,11 +42,15 @@ class InsightsDriver {
     })),
     review: vi.fn<InsightsHandlers["review"]>().mockResolvedValue(ok(counts)),
     analysis: vi.fn<InsightsHandlers["analysis"]>().mockImplementation(async () => ok({ start: "2026-04-01", end: "2026-04-30", policyVersion: "test", storageWarning: null,
-      coverage: { projects: 1, sessions: 2, worktrees: 2, prompts: 60, followUps: 4, reviewed: 2, diagnostics: 3 }, projects: [{
+      coverage: { projects: 2, sessions: 2, worktrees: 2, prompts: 60, followUps: 4, reviewed: 2, diagnostics: 3 }, projects: [{
       project,
       improvements: [{ id: "suggestion:compact-ui", kind: "Prompt", title: "Compact UI", user: "Asked to shorten the copy", agent: "Added two descriptions", next: "Keep one label", checked: "Checked the current mockup", sessions: 2, episodes: 3, feedback: this.feedback,
         evidence: [{ id: episode.id, session, worktree, source: episode.source, request: "Create a mockup", assistant: "Mockup is ready", reply: "Remove the extra copy" }] }],
       approvals: [{ feature: "UI controls and dialogs", direct: 2, afterDiscussion: 1, revisedAndApproved: 3, revisedNotApproved: 1, open: 1, observed: 8, examples: [] }],
+    }, {
+      project: { id: "last", label: "Zulu" }, improvements: [],
+      approvals: [{ feature: "UI controls and dialogs", direct: 3, afterDiscussion: 0, revisedAndApproved: 1, revisedNotApproved: 2, open: 0, observed: 6,
+        examples: [{ id: "second", session, worktree, source: episode.source, request: "Try a dialog", assistant: "Ready", reply: "Approved", decision: "approved" }] }],
     }] })),
     feedback: vi.fn<InsightsHandlers["feedback"]>().mockImplementation(async ({ value }) => { this.feedback = value; return ok(null); }),
     prepare: vi.fn<InsightsHandlers["prepare"]>().mockResolvedValue(ok({ id, reused: 2, model, episodes: [{ ...episode, evidence }] })),
@@ -83,7 +87,13 @@ class InsightsDriver {
   async checkImprovements() {
     const area = within(await screen.findByRole("region", { name: "Improvements for Sample project" }));
     expect(area.getByText("2 independent sessions / 3 episodes")).toBeTruthy();
-    expect(area.getByRole("columnheader", { name: "Revised and approved" })).toBeTruthy();
+    const approvals = within(screen.getByRole("region", { name: "Mockup approvals" }));
+    expect(area.queryByRole("table")).toBeNull();
+    expect(screen.queryByText(/Detected mockup review cycles/)).toBeNull();
+    expect(approvals.getByRole("columnheader", { name: "Revised and approved" })).toBeTruthy();
+    expect(approvals.getAllByRole("cell").map(cell => cell.textContent)).toEqual(["5", "1", "4", "3", "1", "14"]);
+    fireEvent.click(approvals.getByRole("button", { name: "UI controls and dialogs" }));
+    expect(approvals.getByText(/^Zulu \//)).toBeTruthy();
     await act(async () => { fireEvent.click(area.getByRole("button", { name: "Evidence" })); });
     expect(area.getByText("Remove the extra copy")).toBeTruthy();
     await act(async () => { fireEvent.click(area.getByRole("button", { name: "Keep for review" })); });
