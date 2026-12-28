@@ -5,10 +5,10 @@
 - **Home → Factory** shows active stage counts and **Needs you** alongside session Activity. Open code review or an agent discussion directly. **Show full workflow** reveals active task lanes, repository and status filters, queue, and run history. A return branch appears only when a task takes it. The transcript-side Factory panel stays scoped to the current repository.
 - Assign Kaneo Todo tasks to the selected Factory account. In **Show full workflow**, select the repository and click the reload icon. Factory scans Kaneo once and starts eligible tasks up to the available worker capacity. Unstarted tasks wait for another reload; idle repositories do not poll Kaneo.
 - Started runs progress on the server without further reloads. Factory uses a task worktree, integrates the candidate, runs the approved local Pi pipeline, and pauses for review. A green local run does not publish.
-- **Review changes** shows the checked commit and target. **Approve push** authorizes only that SHA and base. **Request changes** sends feedback back to the same Pi session. A changed candidate or remote base requires fresh checks and approval.
+- **Review changes** shows the checked commit and target. **Approve run** authorizes publishing within the original task scope for this run only. **Request changes** sends feedback back to the same Pi session before approval. The board shows run approval separately from local verification.
 - Use the Factory session icon to answer questions or give mockup feedback in chat, even while Kaneo handoff is in progress. Your reply appears once in the transcript. Both boards show **Reply queued** until a worker can resume the same session, then **Implementing**. Rejections appear in that session.
 - If a turn ends without a result, Factory releases the worker and shows **Paused — continue in session**. Open the same session and send a message to queue a new turn for the same run and worktree. A resumed turn that stops without a result can be resumed again.
-- Messages during an active turn steer it unless the Factory is awaiting a reply. Mockup approval in chat resumes implementation; it never replaces the checked candidate’s explicit publish approval. Question and reply text are not in the board RPC.
+- Messages during an active turn steer it unless the Factory is awaiting a reply. Mockup approval in chat resumes implementation; it never replaces explicit run approval. Question and reply text are not in the board RPC.
 
 ## Set up on Home
 
@@ -29,9 +29,11 @@
 
 ## Publishing and recovery
 
-- If another run is using the worktree, Factory waits in **Local checks** for up to five minutes. **Retry local checks** resumes an eligible pre-push handoff using the saved candidate, re-merging if main moved. An edited worktree stops for inspection. Passing checks still requires fresh push approval.
-- Review commits in pi-make; dragging the Kaneo card does not approve a push. Factory serializes pushes to the configured default branch, not CI waits. A moved remote base requires re-integration, checks, and fresh approval. The final Git push still checks the advertised base and must fast-forward.
-- CI red means the commit is already on the remote branch. Every repair also requires fresh approval. Done requires green push CI on the exact commit.
+- If another run holds the pipeline lock, Factory waits in **Local checks** for up to five minutes. **Retry local checks** resumes an eligible handoff using the saved candidate. An edited worktree or rewritten target history stops for inspection.
+- Factory runs the full local pipeline on the first candidate and after repairs or conflict resolution. If only main advances, Factory reuses a full pass only after clean integration with an identical patch and no intervening touches to patch files or sensitive paths. Otherwise it runs all checks again without reapproval.
+- Sensitive paths include Pi pipeline and GitHub workflow/action definitions, Git attributes and submodule metadata, and the root npm manifest and lockfile. A saved repository target can add literal repository-relative files or directories under `target.sensitivePaths`.
+- Dragging the Kaneo card does not approve the run. Repairs must stay within the original task and reviewed files; if they need broader scope, Factory stops instead of reopening approval. The final push still checks the advertised base and must fast-forward.
+- Factory serializes pushes, not CI waits. Full GitHub push CI runs on each published commit. If CI fails, the commit is already on the remote; a same-scope repair keeps run approval but needs fresh local and GitHub checks. Done requires green push CI on the exact final commit.
 - The server can continue with pi-make closed. A restart reuses the saved candidate, approval, and session; an interrupted agent turn stops for review. Disable Factory before restarting or changing its Kaneo dependency.
 - New Factory checkouts live under `~/.worktrees/<repo>/software-factory/`. The folder and `software-factory/` branch use the ticket and title saved at claim time, plus a short task-specific suffix. Already-recorded checkouts stay where they are.
 - Keep one configured coordinator per repo across servers. The Factory retains worktrees for review; a worktree is not an OS sandbox. Use trusted tasks and a narrowly scoped identity, and do not expose an unauthenticated Home server.

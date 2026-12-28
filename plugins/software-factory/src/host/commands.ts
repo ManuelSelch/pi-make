@@ -14,6 +14,8 @@ const digest = (value: string) => createHash("sha256").update(value).digest("hex
 const slug = (value: string, limit: number) => value.normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^a-z0-9]+/gi, "-").replace(/^-+/, "").slice(0, limit).replace(/-+$/, "");
 const sha = z.string().regex(/^[a-f0-9]{40,64}$/);
 const pipelineResult = z.object({ suite: z.string(), job: z.string().optional(), outcome: z.string(), changedDuringRun: z.boolean().optional(), excerpt: z.string().optional(), logPath: z.string().optional() });
+const protectedDefinitions = [".pi/pipeline.yaml", ".github/workflows"];
+const defaultSensitivePaths = [...protectedDefinitions, ".github/actions", ".gitattributes", ".gitmodules", "package.json", "package-lock.json"];
 const ciResult = z.array(z.object({ status: z.string(), conclusion: z.string(), url: z.string().url(), headSha: z.string(), databaseId: z.number().int() }));
 const pipelineRunner = `
 const { Pipeline } = await import(process.argv[1]);
@@ -80,7 +82,23 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
     });
   }
   async function conflicts(path: string) { return (await git(path, "ls-files", "--unmerged")) !== ""; }
-  async function currentCandidate(path: string, candidate: NonNullable<Run["candidate"]>) {
+  type Candidate = NonNullable<Run["candidate"]>;
+  const patchFiles = async (path: string, { base, sha }: Candidate) => new Set(
+    (await git(path, "diff", "--name-only", "--no-renames", "-z", base, sha, "--")).split("\0").filter(Boolean),
+  );
+  // Compare exact pre/post blobs, modes and paths, not a whitespace-insensitive patch ID.
+  const patchIdentity = (path: string, { base, sha }: Candidate) =>
+    git(path, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, sha, "--");
+  async function mayReuse(path: string, candidate: Candidate, previous: Candidate, files: Set<string>) {
+    if (previous.base === candidate.base || !await ancestor(previous.base, candidate.base, path)) return false;
+    if (await patchIdentity(path, previous) !== await patchIdentity(path, candidate)) return false;
+    const watched = [...new Set([...files, ...defaultSensitivePaths, ...(config.sensitivePaths ?? [])])];
+    // Include history, even paths that were touched and reverted between the two bases.
+    const touched = await git(path, "log", "--format=", "--name-only", "--no-renames", "--full-history", "-m",
+      `${previous.base}..${candidate.base}`, "--", ...watched.map(file => `:(literal)${file.replace(/\/$/, "")}`));
+    return !touched;
+  }
+  async function currentCandidate(path: string, candidate: Candidate) {
     return await git(path, "rev-parse", "HEAD") === candidate.sha && !await git(path, "status", "--porcelain");
   }
   async function assertCandidate(path: string, candidate: NonNullable<Run["candidate"]>) {
@@ -131,6 +149,8 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       const path = await ports.checkout(item);
       const base = await fetchBase();
       if (item.candidate && !await currentCandidate(path, item.candidate)) return { kind: "changed" };
+      const previousBase = item.candidate?.base ?? item.approval?.base;
+      if (previousBase && !await ancestor(previousBase, base, path)) return { kind: "rewritten" };
       if (await conflicts(path)) return { kind: "conflict" };
       if (await git(path, "status", "--porcelain")) await git(path, "add", "-A", "--", ".");
       const staged = await git(path, "diff", "--cached", "--name-only");
@@ -153,8 +173,18 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       if (await fetchBase() !== candidate.base) return { kind: "moved" };
       await assertCandidate(path, candidate);
       // Fail closed on modified pipeline definitions, even if an old approval exists for the new contents.
-      if (await git(path, "diff", "--name-only", candidate.base, candidate.sha, "--", ".pi/pipeline.yaml", ".github/workflows"))
+      if (await git(path, "diff", "--name-only", candidate.base, candidate.sha, "--", ...protectedDefinitions))
         throw new Error("Pipeline or GitHub Actions definition changed.");
+      if (item.approval) {
+        const files = await patchFiles(path, candidate);
+        const reviewedFiles = await patchFiles(path, item.approval);
+        if ([...files].some(file => !reviewedFiles.has(file))) return { kind: "scope" };
+        if (item.localCheck && await mayReuse(path, candidate, item.localCheck.executedOn, files)) {
+          operation?.throwIfAborted();
+          if (!await currentCandidate(path, candidate)) return { kind: "changed" };
+          return { ok: true, detail: "", reused: true };
+        }
+      }
       operation?.throwIfAborted();
       const raw = await run(process.execPath, ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e", pipelineRunner, config.pipelineModule], path, 1_800_000, operation, true);
       const output: unknown = JSON.parse(raw);
@@ -165,7 +195,7 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       return { ok: !failed.length, detail: failed.map(result => `${result.suite}${result.job ? `/${result.job}` : ""}: ${result.outcome}\n${result.excerpt ?? ""}`).join("\n").slice(-6500) };
     },
     async inspect(path, candidate) {
-      if (await fetchBase() !== candidate.base || !await currentCandidate(path, candidate)) return null;
+      if (!await currentCandidate(path, candidate)) return null;
       const patch = await git(path, "--no-pager", "diff", "--no-ext-diff", "--no-textconv", "--binary", candidate.base, candidate.sha, "--");
       if (Buffer.byteLength(patch) > 160_000) throw new Error("The full review diff exceeds the Factory limit.");
       return patch;
@@ -186,7 +216,7 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       const target = `refs/heads/${config.branch}`;
       try {
         // Git supplies the advertised remote SHA to the local hook. Reject even an otherwise
-        // fast-forward push if it would replace a base other than the one the reviewer saw.
+        // fast-forward push if it would replace a base other than the one verified locally.
         const hook = [
           "#!/bin/sh", "IFS=' ' read -r local_ref local_sha remote_ref remote_sha || exit 1",
           `[ "$local_sha" = '${sha.parse(candidate.sha)}' ] && [ "$remote_sha" = '${sha.parse(candidate.base)}' ] || exit 1`,

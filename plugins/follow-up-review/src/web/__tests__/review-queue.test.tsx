@@ -36,7 +36,7 @@ test("opens a cited excerpt and marks from the card without leaving the queue", 
 });
 
 test("lists both destinations before enabling one explicit approval", () => {
-  const preview: Preview = { jobId: "029a28ec-35dd-4791-9af0-383ceb8ddcdd", batch: {
+  const preview: Preview = { jobId: "029a28ec-35dd-4791-9af0-383ceb8ddcdd", python: { path: "/usr/bin/python3", version: "3.12.8" }, batch: {
     version: 1, worktree: "sample", model: "example/model", provider: "typesafe", eligible: 1,
     cases: [{ id: "1", jevPacket: [{ role: "user", text: "Missing row" }], evidence }],
   } };

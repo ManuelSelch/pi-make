@@ -62,9 +62,17 @@ export function CancellationStatus({ run }: { run: Board["active"][number] }) {
   return run.cancelling ? <Text size="xs" c="dimmed" role="status">{run.confirmingPush ? "Confirming push outcome…" : "Stopping run…"}</Text> : null;
 }
 
+export function RunEvidence({ run }: { run: Pick<Board["active"][number], "approved" | "localVerification"> }) {
+  return <>
+    {run.approved && <Text size="xs" c="dimmed">Run approved</Text>}
+    {run.localVerification && <Text size="xs" c="dimmed">{run.localVerification === "reused" ? "Local checks reused from an earlier base" : "Local checks passed on this candidate"}</Text>}
+  </>;
+}
+
 export function HistoryStatus({ run, branch }: { run: HistoryRun; branch: string }) {
   return <Group gap={6}>
     <Badge variant="light" color={run.outcome === "cancelled" ? "gray" : "teal"}>{run.outcome === "cancelled" ? "Cancelled" : "Done"}</Badge>
+    <RunEvidence run={run}/>
     {run.pushOutcome && <Text size="xs" c="dimmed">{run.pushOutcome === "published" ? `Push reached ${branch}. Remote CI was not stopped.` : `The candidate was not found on remote ${branch}.`}</Text>}
   </Group>;
 }

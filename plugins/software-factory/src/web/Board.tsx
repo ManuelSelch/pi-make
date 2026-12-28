@@ -2,7 +2,7 @@ import { ActionIcon, Anchor, Button, Group, Paper, Stack, Text, Title } from "@m
 import { IconArrowBackUp, IconArrowUpRight, IconCheck, IconCircle, IconClock, IconGitBranch, IconList, IconRobot } from "@tabler/icons-react";
 import { useState } from "react";
 import { phases, type Board } from "../contract.js";
-import { CancellationStatus, HistoryLinks, HistoryStatus, RunMenu, type RunAction, type SessionLink } from "./RunActions.js";
+import { CancellationStatus, HistoryLinks, HistoryStatus, RunEvidence, RunMenu, type RunAction, type SessionLink } from "./RunActions.js";
 
 type Run = Board["active"][number];
 type Props = { board: Board; openSession?(run: SessionLink): void; openReview?(id: string): void; retryChecks?(id: string): Promise<boolean>; runAction?(action: RunAction, id: string): Promise<boolean> };
@@ -20,7 +20,7 @@ function Loop({ run }: { run: Run }) {
         const failed = (run.issue === "local" && phase === "Local checks") || (run.issue === "ci" && phase === "CI on main");
         const blocked = i === index && waiting;
         const current = i === index && !blocked;
-        const passed = i < index;
+        const passed = phase === "Approval" ? run.approved === true : i < index;
         return <li key={phase} aria-current={current ? "step" : undefined} data-step={failed ? "failed" : passed ? "passed" : current ? "current" : "pending"}>
           {blocked && <span className="sf-blocked" aria-current="step"><span role={run.replyQueued ? "status" : undefined}>{run.replyQueued ? "Reply queued" : "Blocked"}</span><span className="sf-dot" aria-hidden="true"><IconCircle size={7} fill="currentColor"/></span></span>}
           <span className="sf-dot" aria-hidden="true">{failed ? "!" : passed ? <IconCheck size={11}/> : current ? <IconCircle size={7} fill="currentColor"/> : "·"}</span>
@@ -65,6 +65,7 @@ function RunCard({ run, openSession, openReview, retryChecks, runAction }: Omit<
     </Group>
     <Text fw={650}>{run.title}</Text>
     <Group gap={5} c="dimmed" mt={4}><IconClock size={13} aria-hidden="true"/><Text size="xs">{duration(run.since)} in this state</Text></Group>
+    <RunEvidence run={run}/>
     <CancellationStatus run={run}/>
     <Loop run={run}/>
     {(review || run.reason) && <Text c="orange" size="xs">{run.reason ?? "Manual review needed."}</Text>}

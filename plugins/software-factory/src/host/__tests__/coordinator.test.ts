@@ -211,12 +211,10 @@ test("serializes approvals on one target, rechecks a moved base, and does not wa
   const checkingCi = f.tick();
   await vi.waitFor(() => expect(f.runs[1]?.step).toBe("merge"));
   await f.tick(3);
-  expect(f.runs.slice(0, 3).map(run => run.step)).toEqual(["ci", "approval", "approval"]);
+  expect(f.runs.slice(0, 3).map(run => run.step)).toEqual(["ci", "ci", "approval"]);
   expect(prompt).toHaveBeenCalledWith("4", expect.any(String), expect.any(AbortSignal));
   expect(await f.control.decide("2", stale)).toBe(false);
   expect(f.checked).toHaveBeenCalledWith("/work/2", expect.objectContaining({ base: "candidate-1-initial" }), expect.anything(), expect.any(AbortSignal));
-  await approve("2");
-  await f.tick(2);
   expect(f.push).toHaveBeenLastCalledWith("/work/2", { sha: "candidate-2-candidate-1-initial", base: "candidate-1-initial" }, expect.any(AbortSignal));
   ci.release();
   await checkingCi;
@@ -315,31 +313,59 @@ test("repairs locally then waits across a restart for approval before any push",
   expect(f.status()).toBe("done");
 });
 
-test("a moved base invalidates the approval and forces fresh checks and approval", async () => {
+test.each([false, true])("a moved base keeps run approval with reused=%s", async reused => {
   const f = fixture();
   await f.start(8);
   const revision = await f.approve();
   f.push.mockResolvedValueOnce("moved");
-  await f.tick(9);
-  expect(f.status()).toBe("review");
+  f.ports.integrate = async () => ({ kind: "ready", candidate: { sha: "rebuilt", base: "advanced" } });
+  f.checked.mockResolvedValueOnce({ ok: true, detail: "", reused });
+  f.ci.mockResolvedValue({ outcome: "waiting" });
+
+  await f.tick(3);
+  f.restart();
+  await f.tick(6);
+
   expect(f.checked).toHaveBeenCalledTimes(2);
+  expect(f.runs[0]?.approval?.revision).toBe(revision);
   expect(await f.control.decide("id", revision)).toBe(false);
-  expect(f.ci).not.toHaveBeenCalled();
-  await f.approve();
-  await f.tick(5);
-  expect(f.status()).toBe("done");
+  expect(f.control.board().active[0]).toMatchObject({ approved: true, localVerification: reused ? "reused" : "executed", phase: "CI on main" });
+  expect(f.ci).toHaveBeenCalledWith("rebuilt", expect.any(AbortSignal));
 });
 
-test("a moved base while reviewing cannot be approved and returns to merge", async () => {
+test.each([false, true])("a conflict clears reusable verification and keeps approval (scope expansion: %s)", async expanded => {
+  const f = fixture();
+  await f.start(8);
+  const revision = await f.approve();
+  f.push.mockResolvedValueOnce("moved");
+  f.ports.integrate = vi.fn<Ports["integrate"]>()
+    .mockResolvedValueOnce({ kind: "conflict" })
+    .mockResolvedValue({ kind: "ready", candidate: { sha: "resolved", base: "advanced" } });
+  f.checked.mockImplementationOnce(async (_path, _candidate, run) => {
+    expect(run.localCheck).toBeUndefined();
+    return expanded ? { kind: "scope" } : { ok: true, detail: "" };
+  });
+  f.ci.mockResolvedValue({ outcome: "waiting" });
+
+  await f.tick(9);
+
+  expect(f.checked).toHaveBeenCalledTimes(2);
+  expect(f.runs[0]?.approval?.revision).toBe(revision);
+  expect(f.push).toHaveBeenCalledTimes(expanded ? 1 : 2);
+  if (expanded) expect(f.control.board().active[0]).toMatchObject({ approved: true, issue: "review", reason: expect.stringContaining("outside the reviewed scope") });
+  else expect(f.control.board().active[0]).toMatchObject({ approved: true, localVerification: "executed", phase: "CI on main" });
+});
+
+test("an edited worktree cannot be approved and stops for inspection", async () => {
   const f = fixture();
   await f.start(8);
   const review = await f.control.review("id");
   f.inspect.mockResolvedValueOnce(null);
   expect(await f.control.decide("id", review!.revision)).toBe(false);
   await f.tick(8);
-  expect(f.checked).toHaveBeenCalledTimes(2);
+  expect(f.checked).toHaveBeenCalledTimes(1);
   expect(f.push).not.toHaveBeenCalled();
-  expect((await f.control.review("id"))?.revision).not.toBe(review?.revision);
+  expect(f.control.board().active[0]?.issue).toBe("review");
 });
 
 test("moving the Kaneo card cannot authorize a push", async () => {
@@ -373,7 +399,7 @@ test("feedback reopens the existing session and requires another approval", asyn
   expect(f.push).not.toHaveBeenCalled();
 });
 
-test("red main CI repairs but cannot push a second time without fresh approval", async () => {
+test("red main CI repairs with full local checks and waits for green on the repaired commit", async () => {
   const f = fixture();
   f.ci.mockResolvedValueOnce({ outcome: "red", url: "https://github.com/test/repo/actions/runs/10", detail: "browser suite failed" });
   const requests: string[] = [];
@@ -381,14 +407,22 @@ test("red main CI repairs but cannot push a second time without fresh approval",
   f.ports.prepareCiRepair = vi.fn(async () => {});
   await f.start(8);
   const old = await f.approve();
+  f.ports.integrate = async () => ({ kind: "ready", candidate: { sha: "repair", base: "candidate" } });
+  f.ci.mockResolvedValue({ outcome: "waiting" });
+
   await f.tick(12);
-  expect(f.status()).toBe("review");
+  expect(f.status()).toBe("doing");
   expect(f.ports.prepareCiRepair).toHaveBeenCalledWith("/work");
   expect(requests[1]).toContain("browser suite failed");
-  expect(f.push).toHaveBeenCalledTimes(1);
+  expect(requests[1]).toContain("original task scope");
+  expect(f.checked).toHaveBeenCalledTimes(2);
+  expect(f.push).toHaveBeenCalledTimes(2);
   expect(await f.control.decide("id", old)).toBe(false);
-  await f.approve();
-  await f.tick(5);
+  expect(f.ci.mock.calls.map(([sha]) => sha)).toContain("repair");
+  expect(f.ci.mock.calls[0]?.[0]).toBe("candidate");
+
+  f.ci.mockResolvedValue({ outcome: "green" });
+  await f.tick(2);
   expect(f.status()).toBe("done");
 });
 

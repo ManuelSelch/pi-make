@@ -32,7 +32,7 @@ import AppKit
             .init(id: "key", label: "API key", type: .secret),
             .init(id: "enabled", label: "Enabled", type: .boolean),
         ])
-        checkForm(settings)
+        checkForm(settings, store: store)
 
         let existing: PluginSettingsSchema.Values = [
             "server": .text("https://example.test/"), "key": .text("test-secret"), "enabled": .boolean(true),
@@ -76,27 +76,32 @@ import AppKit
         precondition(reopened.status(settings, applied: .init(pluginSettingsRevisions: removed.revisions)) == "unconfigured")
     }
 
-    private static func checkForm(_ schema: PluginSettingsSchema) {
-        let (alert, edits, feedback) = PluginSettingsSheet.form(schema, saved: ["server": .text("https://example.test")])
-        PluginSettingsSheet.layout(alert)
-        let accessory = alert.accessoryView!
-        accessory.layoutSubtreeIfNeeded()
-
-        precondition(edits.map(\.0) == ["server", "key", "enabled"])
-        for (_, control) in edits {
-            precondition(!control.frame.isEmpty && accessory.bounds.contains(control.frame), "Settings fields must fit inside the alert accessory.")
+    private static func checkForm(_ schema: PluginSettingsSchema, store: PluginSettingsStore) {
+        let sheet = PluginSettingsSheet(schema: schema, store: store, saved: ["server": .text("https://example.test")])
+        let content = sheet.panel.contentView!
+        precondition(sheet.panel.title == "Configure Example")
+        precondition(sheet.closeButton.title.isEmpty && sheet.closeButton.image != nil && sheet.closeButton.keyEquivalent == "\u{1b}")
+        precondition(sheet.saveButton.title == "Save" && sheet.saveButton.keyEquivalent == "\r")
+        precondition(sheet.edits.map(\.0) == ["server", "key", "enabled"])
+        for (_, control) in sheet.edits {
+            let rect = control.convert(control.bounds, to: content)
+            precondition(!rect.isEmpty && content.bounds.contains(rect), "Settings fields must fit inside the popup.")
         }
-        precondition((edits[0].1 as? NSTextField)?.stringValue == "https://example.test")
-        precondition((edits[1].1 as? NSSecureTextField)?.stringValue == "")
+        precondition((sheet.edits[0].1 as? NSTextField)?.stringValue == "https://example.test")
+        let key = sheet.edits[1].1 as? NSSecureTextField
+        precondition(key?.stringValue == "" && key?.isEditable == true)
+        precondition(key?.placeholderString == "Leave blank to keep saved value")
 
-        let originalHeight = accessory.bounds.height
-        feedback.stringValue = "Enter an HTTP(S) URL without credentials, a query, or a fragment."
-        feedback.isHidden = false
-        PluginSettingsSheet.layout(alert)
-        accessory.layoutSubtreeIfNeeded()
+        let originalHeight = content.bounds.height
+        (sheet.edits[0].1 as? NSTextField)?.stringValue = "bad url"
+        sheet.saveButton.performClick(nil)
+        precondition(!sheet.feedback.isHidden && content.bounds.height > originalHeight)
+        let feedbackRect = sheet.feedback.convert(sheet.feedback.bounds, to: content)
+        precondition(!feedbackRect.isEmpty && content.bounds.contains(feedbackRect))
 
-        precondition(accessory.bounds.height > originalHeight)
-        let feedbackRect = feedback.alignmentRect(forFrame: feedback.frame)
-        precondition(!feedbackRect.isEmpty && accessory.bounds.contains(feedbackRect))
+        sheet.removeButton.performClick(nil)
+        precondition(sheet.panel.title == "Remove Example configuration?")
+        precondition(sheet.saveButton.isHidden && sheet.confirmRemovalButton.isEnabled)
+        precondition(store.publicValues(schema.id) == nil)
     }
 }

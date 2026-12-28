@@ -13,6 +13,8 @@ const absolute = z.string().refine(isAbsolute);
 const scope = z.object({ instance: z.string(), repository: absolute, workspaceId: z.string().min(1), projectId: z.string().min(1) });
 const targetSchema = z.object({
   repository: absolute, branch: z.string().regex(/^[\w][\w./-]*$/), githubRepository: z.string().regex(/^[\w.-]+\/[\w.-]+$/), ciWorkflow: z.string().min(1),
+  sensitivePaths: z.array(z.string().refine(path => path.replace(/\/$/, "").split("/").every(part => !!part && part !== "." && part !== ".." && !part.includes("\0")),
+    "Use repository-relative files or directories.")).optional(),
 });
 export const homeSetupSchema = z.object({
   target: targetSchema, scope, account: z.string().min(1), reviewerId: z.string().min(1),
