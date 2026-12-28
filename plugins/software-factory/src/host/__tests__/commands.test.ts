@@ -20,7 +20,10 @@ async function setup() {
   await writeFile(join(repository, "feature.txt"), "initial\n");
   git("add", "feature.txt"); git("commit", "-m", "initial"); git("remote", "add", "origin", remote); git("push", "origin", "main");
   const pipelineModule = join(root, "fixture.ts");
-  await writeFile(pipelineModule, 'export class Pipeline { constructor(readonly root: string) {} async run() { return [{suite:"unit", outcome:"passed"}]; } }');
+  const pipeline = (body: string, suites = '{unit:{}}') => writeFile(pipelineModule, `
+    export class Pipeline { async config() { return { suites: ${suites} }; } async run(selection, options) { ${body} } }
+  `);
+  await pipeline(`return [{suite: 'unit', outcome: 'passed'}];`);
   const config: Config = { repository, stateFile: join(root, "state.json"), worktrees: join(root, "worktrees"),
     previousWorktrees: join(root, "old-worktrees"), pipelineModule,
     remote: "origin", branch: "main", githubRepository: "test/repo", ciWorkflow: "ci.yml", kaneoProjectId: "test", factoryAssigneeId: "factory", reviewerId: "reviewer",
@@ -29,7 +32,7 @@ async function setup() {
   };
   const commands = createCommands(config, new AbortController().signal, async () => {});
   const item: Run = { id: "task", ticket: "T-1", title: "Test", step: "merge", since: 0, attempts: 0 };
-  return { root, repository, remote, git, raw, commands, item, config, pipelineModule };
+  return { root, repository, remote, git, raw, commands, item, config, pipeline, pipelineModule };
 }
 
 test("uses readable, distinct branch and folder names with Git-safe slugs", async () => {
@@ -75,7 +78,13 @@ test("uses a separate worktree, checks the integrated SHA, and reconciles repeat
     await writeFile(join(path, "feature.txt"), "agent edit\n");
     const result = await f.commands.integrate(f.item);
     if (result.kind !== "ready") throw new Error("expected integrated candidate");
-    expect(await f.commands.check(path, result.candidate, f.item)).toEqual({ ok: true, detail: "" });
+    await f.pipeline(`
+      if (selection !== 'all' || options.affectedBase !== '${result.candidate.base}') throw new Error('expected task base');
+      return [{suite: 'unit', outcome: 'passed'}];
+    `, "{unit:{}, tooling:{}}");
+    expect(await f.commands.check(path, result.candidate, f.item)).toMatchObject({ ok: true, summary: { mode: "task", suites: [
+      { name: "unit", status: "passed" }, { name: "tooling", status: "skipped" },
+    ] } });
     expect(await f.commands.published(result.candidate.sha)).toBe(false);
     const cancelled = AbortSignal.abort();
     await expect(f.commands.push(path, result.candidate, cancelled)).rejects.toMatchObject({ name: "AbortError" });
@@ -100,7 +109,7 @@ test("cancelling local checks waits for the pipeline's signal handler to finish"
     const stopped = join(f.root, "stopped");
     await writeFile(f.pipelineModule, `import { writeFile } from 'node:fs/promises';
       import { setTimeout } from 'node:timers/promises';
-      export class Pipeline { async run(_, { signal }) {
+      export class Pipeline { async config() { return { suites: { unit: {} } }; } async run(_, { signal }) {
         const finish = new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
         const timer = setInterval(() => {}, 1000);
         try { await writeFile(${JSON.stringify(ready)}, ''); await finish; await setTimeout(30); await writeFile(${JSON.stringify(stopped)}, ''); }
@@ -122,7 +131,7 @@ test("only the pipeline's typed busy error is returned as contention", async () 
     await writeFile(join(path, "feature.txt"), "agent edit\n");
     const result = await f.commands.integrate(f.item);
     if (result.kind !== "ready") throw new Error("expected integrated candidate");
-    const failWith = (code: string) => writeFile(f.pipelineModule, `export class Pipeline { async run() { throw Object.assign(new Error('Cannot start'), { code: '${code}' }); } }`);
+    const failWith = (code: string) => f.pipeline(`throw Object.assign(new Error('Cannot start'), { code: '${code}' });`);
     await failWith("PI_PIPELINE_BUSY");
 
     expect(await f.commands.check(path, result.candidate, f.item)).toEqual({ kind: "busy" });
@@ -131,44 +140,50 @@ test("only the pipeline's typed busy error is returned as contention", async () 
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
-test.each([
-  { file: "unrelated.txt", revert: false, reused: true },
-  { file: "tooling/setup.txt", revert: false, reused: false },
-  { file: "package-lock.json", revert: false, reused: false },
-  { file: "feature.txt", revert: true, reused: false },
-])("local verification after upstream touches $file (reverted: $revert)", async ({ file, revert, reused }) => {
+test.each(["incremental", "no matches", "missing evidence", "missing commit", "not an ancestor", "changed config"] as const)("rechecks upstream and repair changes: %s", async scenario => {
   const f = await setup();
   try {
-    f.config.sensitivePaths = ["tooling/"];
     const path = await f.commands.checkout(f.item);
     await writeFile(join(path, "feature.txt"), "agent edit\n");
     const initial = await f.commands.integrate(f.item);
     if (initial.kind !== "ready") throw new Error("expected initial candidate");
     const { candidate } = initial;
-    const originalPatch = await f.commands.inspect(path, candidate);
-    await writeFile(f.pipelineModule, `export class Pipeline { async run(suite) {
-      if (suite !== 'all') throw new Error('partial verification');
-      return [{ suite: 'unit', outcome: 'passed' }];
-    } }`);
-    expect(await f.commands.check(path, candidate, f.item)).toEqual({ ok: true, detail: "" });
-    const run = { ...f.item, worktree: path, candidate, approval: { ...candidate, revision: randomUUID() }, localCheck: { ...candidate, executedOn: candidate } };
-    if (file.includes("/")) await mkdir(join(f.repository, "tooling"));
-    await writeFile(join(f.repository, file), "upstream edit\n");
-    f.git("add", file); f.git("commit", "-m", "upstream edit");
-    if (revert) f.git("revert", "--no-edit", "HEAD");
-    f.git("push", "origin", "main");
-
-    expect(await f.commands.inspect(path, candidate)).toBe(originalPatch);
-    expect(await f.commands.push(path, candidate)).toBe("moved");
+    const suites = "{unit:{}, tooling:{}, browser:{}}";
+    await f.pipeline(`return [{suite: 'unit', outcome: 'passed'}];`, suites);
+    const previous = await f.commands.check(path, candidate, f.item);
+    if (!("ok" in previous) || !previous.ok) throw new Error("expected initial pass");
+    const localCheck = { ...candidate, configFingerprint: previous.configFingerprint, summary: previous.summary };
+    const run: Run = { ...f.item, worktree: path, approval: { ...candidate, revision: randomUUID() }, localCheck };
+    await writeFile(join(f.repository, "tooling.txt"), "upstream edit\n");
+    f.git("add", "tooling.txt"); f.git("commit", "-m", "upstream edit"); f.git("push", "origin", "main");
+    // The local repair and the upstream commit must both be in the comparison.
+    await writeFile(join(path, "feature.txt"), "agent fix\n");
     const moved = await f.commands.integrate(run);
     if (moved.kind !== "ready") throw new Error("expected clean integration");
-    expect(moved.candidate.base).not.toBe(candidate.base);
-    if (reused) await writeFile(f.pipelineModule, "throw new Error('pipeline should not run again');");
-    expect(await f.commands.check(path, moved.candidate, run)).toEqual({ ok: true, detail: "", ...(reused ? { reused: true } : {}) });
+    const full = scenario !== "incremental" && scenario !== "no matches";
+    if (scenario === "missing evidence") run.localCheck = undefined;
+    if (scenario === "missing commit") localCheck.sha = "b".repeat(40);
+    if (scenario === "not an ancestor") {
+      localCheck.sha = f.git("commit-tree", `${candidate.sha}^{tree}`, "-p", candidate.base, "-m", "different candidate");
+    }
+    if (scenario === "changed config") localCheck.configFingerprint = "stale";
+    const passed = (suite: string) => ({ suite, outcome: "passed" });
+    const results = full ? [passed("unit"), passed("tooling"), passed("browser")] : scenario === "incremental" ? [passed("tooling")] : [];
+    await f.pipeline(`
+      if (selection !== 'all' || options.affectedBase !== ${full ? "undefined" : JSON.stringify(candidate.sha)}) throw new Error('wrong comparison');
+      return ${JSON.stringify(results)};
+    `, suites);
+    expect(await f.commands.check(path, moved.candidate, run)).toMatchObject({ ok: true, summary: {
+      mode: full ? "full" : "incremental", suites: [
+        { name: "unit", status: full ? "passed" : "reused" },
+        { name: "tooling", status: scenario === "no matches" ? "skipped" : "passed" },
+        { name: "browser", status: full ? "passed" : "skipped" },
+      ],
+    } });
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 
-test("same-file repairs run full checks; extending the reviewed file set stops before checks", async () => {
+test("an approved repair without a usable baseline verifies fully; expanded scope stops before checks", async () => {
   const f = await setup();
   try {
     const path = await f.commands.checkout(f.item);
@@ -179,7 +194,9 @@ test("same-file repairs run full checks; extending the reviewed file set stops b
     await writeFile(join(path, "feature.txt"), "agent fix\n");
     const fixed = await f.commands.integrate(run);
     if (fixed.kind !== "ready") throw new Error("expected repaired candidate");
-    expect(await f.commands.check(path, fixed.candidate, run)).toEqual({ ok: true, detail: "" });
+    expect(await f.commands.check(path, fixed.candidate, run)).toMatchObject({ ok: true, summary: { mode: "full" } });
+    await f.pipeline("return [];");
+    await expect(f.commands.check(path, fixed.candidate, run)).rejects.toThrow("Full pipeline omitted a suite.");
 
     await writeFile(join(path, "outside.txt"), "out of scope\n");
     const expanded = await f.commands.integrate(run);

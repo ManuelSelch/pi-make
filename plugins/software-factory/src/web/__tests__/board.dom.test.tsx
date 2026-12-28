@@ -65,11 +65,13 @@ test("a saved pre-push check handoff offers retry, not push approval", () => {
   expect(screen.queryByRole("button", { name: "Approve run" })).toBeNull();
 });
 
-test.each(["reused", "executed"] as const)("shows run approval separately from %s local verification", localVerification => {
-  render(<MantineProvider env="test"><FactoryBoard board={board([{ ...run, approved: true, phase: "CI on main", localVerification }])}/></MantineProvider>);
+test("shows which suites ran, were reused or skipped separately from approval", () => {
+  render(<MantineProvider env="test"><FactoryBoard board={board([{ ...run, approved: true, phase: "CI on main", localChecks: {
+    mode: "incremental", suites: [{ name: "unit", status: "passed" }, { name: "lint", status: "reused" }, { name: "browser", status: "skipped" }],
+  } }])}/></MantineProvider>);
 
   expect(screen.getByText("Run approved")).not.toBeNull();
-  expect(screen.getByText(localVerification === "reused" ? "Local checks reused from an earlier base" : "Local checks passed on this candidate")).not.toBeNull();
+  expect(screen.getByText("Local checks (changes since the last successful check): Ran (passed): unit; Reused (unaffected, previously passed): lint; Skipped (unaffected): browser")).not.toBeNull();
 });
 
 test("local retry uses the graph, not a local-log button or duplicate state label", () => {
