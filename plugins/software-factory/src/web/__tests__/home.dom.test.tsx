@@ -38,7 +38,7 @@ test("surfaces human handoffs and automated stages before opening the full workf
   expect(openSession).toHaveBeenCalledWith(question);
   expect(screen.queryByRole("combobox", { name: "Repository" })).toBeNull();
   fireEvent.click(within(factory).getByRole("button", { name: "Show full workflow", expanded: false }));
-  expect(screen.getByRole("region", { name: "Active run graph" })).toBeDefined();
+  expect(screen.getByRole("region", { name: "Active run graph" }).tabIndex).toBe(0);
   expect(screen.getByRole("combobox", { name: "Repository" })).toBeDefined();
 });
 

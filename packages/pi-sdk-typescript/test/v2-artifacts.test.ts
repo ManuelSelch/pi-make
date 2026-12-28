@@ -40,6 +40,19 @@ describe("shared v2 contract artifacts", () => {
     }
   });
 
+  it.each([
+    { params: { message: "hello" }, valid: true },
+    { params: { message: "hello", attachments: [] }, valid: true },
+    { params: { message: " \t", attachments: [{ provider: "attachments", id: "image" }] }, valid: true },
+    { params: { message: "" }, valid: false },
+    { params: { message: " \t", attachments: [] }, valid: false },
+    { params: { attachments: [{ provider: "attachments", id: "image" }] }, valid: false },
+  ])("validates message.send params $params (valid: $valid)", ({ params, valid }) => {
+    const input = { version: 2, type: "request", requestId: "send", method: "message.send", sessionId: "runtime", params };
+    expect(requestSchema.safeParse(input).success).toBe(valid);
+    expect(compiled.Request!(input)).toBe(valid);
+  });
+
   it.each(examples.events)("validates $event and rejects missing required data", (event) => {
     expect(serverMessageSchema.safeParse(event).success).toBe(true);
     expect(compiled.ServerMessage!(event)).toBe(true);

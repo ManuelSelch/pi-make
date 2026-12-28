@@ -48,6 +48,9 @@ test("uses readable, distinct branch and folder names with Git-safe slugs", asyn
     expect(await restarted.checkout({ ...item, id: "another-task", worktree: other })).toBe(other);
     expect(await f.commands.checkout({ ...item, attemptId: randomUUID() })).not.toBe(path);
     await access(path);
+    const prefix = "A".repeat(47);
+    const truncated = await f.commands.checkout({ ...item, id: "long-title", title: `${prefix} / next word` });
+    expect(basename(truncated)).toMatch(new RegExp(`^T-1-${prefix.toLowerCase()}-[a-f0-9]{12}$`));
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 

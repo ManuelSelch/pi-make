@@ -125,7 +125,8 @@ export function FactoryHomeBoard({ snapshot, ...actions }: HomeBoardProps) {
       {!visible.length && !queued.length && !recent.length && snapshot.status === "ready" && <Text size="sm" c="dimmed">
         {!repos.length ? "Configure Factory from a session in a mapped repository." : (snapshot.repositories.length > 1 && repoFilter !== repoFilterDefault) || status !== statuses[0] ? "No runs match these filters." : "No Factory runs yet."}
       </Text>}
-      {!!visible.length && <section className="sf-home-panel sf-home-scroll" aria-label="Active run graph" tabIndex={0}>
+      {/* Keep the scroll region itself in the Tab order: WebKit skips it without an explicit focus stop. */}
+      {!!visible.length && <section className="sf-home-panel sf-home-scroll" aria-label="Active run graph" tabIndex={0 /* NOSONAR: S6845 */}>
         <div className="sf-home-grid">
           <div className="sf-home-head" aria-hidden><strong>Workflow</strong>{columns.map(label => <span key={label}>{label}</span>)}</div>
           {visible.map(({ repo, run }) => <RunLane key={`${repo.repositoryId}/${run.id}`} repo={repo} run={run} {...actions}/>)}

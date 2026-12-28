@@ -57,7 +57,7 @@ export function createFactoryConnection(options: KaneoOptions, storageFolder = j
         } catch { return []; }
       });
       const repos = await Promise.all(paths.map(primaryCheckout));
-      return [...new Set(repos.filter(path => path !== null))].sort().map(projectPath => ({ projectPath }));
+      return [...new Set(repos.filter(path => path !== null))].sort((a, b) => a.localeCompare(b)).map(projectPath => ({ projectPath }));
     },
     async setup({ projectPath }) {
       const repository = await repositoryIdentity(projectPath);

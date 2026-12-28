@@ -11,7 +11,10 @@ import type { Run } from "./state.js";
 
 const exec = promisify(execFile);
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
-const slug = (value: string, limit: number) => value.normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^a-z0-9]+/gi, "-").replace(/^-+/, "").slice(0, limit).replace(/-+$/, "");
+const slug = (value: string, limit: number) => {
+  const truncated = value.normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^a-z0-9]+/gi, "-").replace(/^-+/, "").slice(0, limit);
+  return truncated.endsWith("-") ? truncated.slice(0, -1) : truncated;
+};
 const sha = z.string().regex(/^[a-f0-9]{40,64}$/);
 const pipelineResult = z.object({ suite: z.string(), job: z.string().optional(), outcome: z.string(), changedDuringRun: z.boolean().optional(), excerpt: z.string().optional(), logPath: z.string().optional() });
 const protectedDefinitions = [".pi/pipeline.yaml", ".github/workflows"];

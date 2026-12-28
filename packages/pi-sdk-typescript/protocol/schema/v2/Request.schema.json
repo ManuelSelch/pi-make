@@ -911,8 +911,16 @@
           "required": [
             "message"
           ],
-          "if": {
-            "not": {
+          "anyOf": [
+            {
+              "properties": {
+                "message": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            },
+            {
               "required": [
                 "attachments"
               ],
@@ -923,15 +931,7 @@
                 }
               }
             }
-          },
-          "then": {
-            "properties": {
-              "message": {
-                "type": "string",
-                "pattern": "\\S"
-              }
-            }
-          }
+          ]
         },
         "sessionId": {
           "type": "string",

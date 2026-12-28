@@ -19,8 +19,10 @@ export function generateV2Schemas() {
       if (zodSchema === filePathSchema) jsonSchema.pattern = "^(?![a-zA-Z][a-zA-Z0-9+.-]*:)(?![\\\\/]{2})(?=[\\s\\S]*\\S)[^\\u0000-\\u001f\\u007f-\\u009f]*$";
       else if (zodSchema === directoryBrowseSchema.shape.path) jsonSchema.pattern = "^[^\\u0000]*$";
       if (zodSchema === operationSchemas["message.send"].params) {
-        jsonSchema.if = { not: { required: ["attachments"], properties: { attachments: { type: "array", minItems: 1 } } } };
-        jsonSchema.then = { properties: { message: { type: "string", pattern: "\\S" } } };
+        jsonSchema.anyOf = [
+          { properties: { message: { type: "string", pattern: "\\S" } } },
+          { required: ["attachments"], properties: { attachments: { type: "array", minItems: 1 } } },
+        ];
       }
       if (zodSchema instanceof z.ZodString && zodSchema.def.checks?.some((check) => check._zod.def.check === "overwrite")) {
         jsonSchema.pattern = "\\S";

@@ -6,13 +6,17 @@ import { expect, test, vi } from "vitest";
 import { createFactoryConnection } from "../factory-connection.js";
 
 test("reuses the Home mapping and returns member IDs, not credentials", async () => {
-  const repository = await mkdtemp(join(tmpdir(), "factory-kaneo-"));
+  const root = await mkdtemp(join(tmpdir(), "factory-kaneo-"));
+  const repository = join(root, "Zebra");
+  const other = join(root, "alpha");
   try {
-    execFileSync("git", ["init", "-q", repository]);
+    for (const checkout of [repository, other]) execFileSync("git", ["init", "-q", checkout]);
     const gitDir = await realpath(join(repository, ".git"));
-    const storageFile = join(repository, "mapping.json");
+    const otherGitDir = await realpath(join(other, ".git"));
+    const storageFile = join(root, "mapping.json");
     await writeFile(storageFile, JSON.stringify({
       [JSON.stringify(["https://example.test/api", gitDir])]: { workspaceId: "w", projectId: "p" },
+      [JSON.stringify(["https://example.test/api", otherGitDir])]: { workspaceId: "w", projectId: "p" },
       [JSON.stringify(["https://other.test/api", gitDir])]: { workspaceId: "w", projectId: "other" },
       [JSON.stringify(["https://example.test/api", join(repository, "missing.git")])]: { workspaceId: "w", projectId: "missing" },
     }));
@@ -29,7 +33,7 @@ test("reuses the Home mapping and returns member IDs, not credentials", async ()
       return Response.json(responses[pathname] ?? {});
     });
     const connection = createFactoryConnection({ apiUrl: "https://example.test", apiKey: "test-only", storageFile, fetch });
-    expect(await connection.repositories({})).toEqual([{ projectPath: await realpath(repository) }]);
+    expect(await connection.repositories({})).toEqual([{ projectPath: await realpath(other) }, { projectPath: await realpath(repository) }]);
     expect(fetch).not.toHaveBeenCalled();
     const setup = await connection.setup({ projectPath: repository });
     expect(setup?.accounts).toEqual([{ id: "tsf", name: "Factory" }]);
@@ -39,5 +43,5 @@ test("reuses the Home mapping and returns member IDs, not credentials", async ()
     const count = fetch.mock.calls.length;
     await expect(connection.queue({ scope: setup!.scope, status: "to-do", assignee: "tsf" })).rejects.toThrow("mapping changed");
     expect(fetch).toHaveBeenCalledTimes(count);
-  } finally { await rm(repository, { recursive: true, force: true }); }
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
