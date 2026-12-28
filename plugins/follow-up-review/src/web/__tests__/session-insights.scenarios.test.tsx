@@ -9,6 +9,7 @@ import type { InsightsHandlers } from "../../insights-contract.js";
 import { reviewPlugin } from "../index.js";
 
 const project = { id: "sample", label: "Sample project" };
+const projects = [{ id: "last", label: "Zulu" }, project, { id: "first", label: "alpha" }];
 const worktree = { id: "tree", label: "Report worktree" };
 const session = { id: "session", label: "Report session" };
 const episode = { id: "episode", title: "Report revised", date: "2026-04-04", project, worktree, session, source: "file:///example.jsonl" };
@@ -35,7 +36,7 @@ function deferred<T>() {
 class InsightsDriver {
   private feedback: "kept" | "dismissed" | null = null;
   private methods = {
-    local: vi.fn<InsightsHandlers["local"]>().mockResolvedValue(ok({ generatedAt: 0, ruleVersion: "1", projects: [project],
+    local: vi.fn<InsightsHandlers["local"]>().mockResolvedValue(ok({ generatedAt: 0, ruleVersion: "1", projects,
       current: { start: "2026-04-01", end: "2026-04-30", daily: Array(30).fill(2) },
       previous: { start: "2026-03-02", end: "2026-03-31", daily: Array(30).fill(1) }, today: { date: "2026-05-01", count: 4 },
       replies: [{ action: "Reported a check", counts: [1, 0, 0, 3, 0] }],
@@ -107,6 +108,18 @@ class InsightsDriver {
   }
   async tick(ms: number) { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); }
   async finishReview(read: ReturnType<InsightsDriver["deferReview"]>) { await act(async () => { read.resolve(ok({ ...counts, job: running })); }); }
+  async shouldFindProjectsByName() {
+    const selector = await screen.findByRole<HTMLInputElement>("combobox", { name: "Project" });
+    await act(async () => { selector.focus(); });
+    expect([selector.selectionStart, selector.selectionEnd]).toEqual([0, "All projects".length]);
+    expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["All projects", "alpha", "Sample project", "Zulu"]);
+    await act(async () => { fireEvent.change(selector, { target: { value: "unknown" } }); });
+    expect(screen.getByText("No projects found")).toBeTruthy();
+    await act(async () => { fireEvent.change(selector, { target: { value: "AMP" } }); });
+    expect(screen.getAllByRole("option").map(option => option.textContent)).toEqual(["Sample project"]);
+    await act(async () => { fireEvent.click(screen.getByRole("option", { name: "Sample project" })); });
+    expect(this.methods.local).toHaveBeenLastCalledWith({ project: project.id, refresh: false });
+  }
   async shouldShowCounts() {
     expect(await screen.findByText("60")).toBeTruthy();
     expect(screen.getByText(/4 of 60 prompts matched/)).toBeTruthy();
@@ -152,6 +165,12 @@ vi.stubGlobal("matchMedia", (media: string) => ({
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 let app: InsightsDriver;
 beforeEach(() => { app = new InsightsDriver(); });
+
+test("finds projects by typing in the alphabetically sorted selector", async () => {
+  app.open();
+  await app.shouldShowCounts();
+  await app.shouldFindProjectsByName();
+});
 
 test("local counts are shown while saved episode status is still pending", async () => {
   app.deferReview();
