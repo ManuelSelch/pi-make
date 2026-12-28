@@ -13,7 +13,7 @@ export const reportSchema = z.discriminatedUnion("kind", [
 ]);
 export type Report = z.infer<typeof reportSchema>;
 const state = task.extend({
-  step: z.enum(["claim", "implement", "merge", "check", "approval", "push", "ci", "complete", "handoff", "blocked", "resume", "review", "done", "cancelling", "cancelled"]),
+  step: z.enum(["claim", "implement", "merge", "check", "stage", "approval", "push", "ci", "complete", "handoff", "blocked", "resume", "review", "done", "cancelling", "cancelled"]),
   attemptId: z.string().uuid().optional(),
   hidden: z.literal(true).optional(),
   confirmPush: z.literal(true).optional(),
@@ -24,12 +24,15 @@ const state = task.extend({
   turn: z.enum(["implement", "merge"]).optional(), inTurn: z.boolean().optional(), report: reportSchema.optional(),
   request: z.string().optional(), answer: z.string().optional(),
   issue: z.enum(["local", "ci", "merge", "question", "paused", "approval", "review"]).optional(),
-  returnedFrom: z.enum(["Merge", "Local checks", "Approval", "CI on main"]).optional(),
+  returnedFrom: z.enum(["Merge", "Local checks", "Approval", "Branch CI", "CI on main"]).optional(),
+  paused: z.boolean().optional(),
+  branchCheck: z.object({ branch: z.string(), sha: candidate.shape.sha, started: z.number(), status: z.enum(["running", "green", "failed"]), url: z.string().url().optional() }).optional(),
+  ciRecovery: z.enum(["branch", "main"]).optional(),
   candidate: candidate.optional(),
   ciUrl: z.string().url().optional(), ciStarted: z.number().optional(), reason: z.string().optional(), pipelineBusySince: z.number().optional(),
   reviewerOwns: z.boolean().optional(),
   reviewId: z.string().uuid().optional(),
-  resumeTo: z.enum(["implement", "merge", "check", "push"]).optional(),
+  resumeTo: z.enum(["implement", "merge", "check", "push", "ci"]).optional(),
   // Approval anchors the reviewed scope; local verification tracks the current candidate separately.
   approval: z.object({ revision: z.string().uuid(), sha: z.string(), base: z.string() }).optional(),
   localCheck: candidate.extend({ configFingerprint: z.string().optional(), summary: checkSummary.optional() }).optional(),

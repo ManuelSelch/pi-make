@@ -49,23 +49,21 @@ test("direct approval uses the revision shown in the owning transcript", async (
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
-test("pauses and resumes the run from its session menu", async () => {
+test("pauses and resumes publication from the session card", async () => {
   const pause = vi.fn().mockResolvedValue(true);
   const refresh = vi.fn();
   const host = hostWith({ "pause-run": pause });
   const active = { ...run, canPause: true };
   const { rerender } = render(sessionView(active, host, refresh));
 
-  fireEvent.click(screen.getByRole("button", { name: `Run actions: ${run.ticket}` }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Pause run" }));
+  fireEvent.click(screen.getByRole("button", { name: "Pause run" }));
 
   expect(pause).toHaveBeenLastCalledWith({ sessionId: "pi-session", id: run.id, paused: true });
   await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
   rerender(sessionView({ ...active, paused: true }, host, refresh));
-  expect(screen.getByText("Paused")).toBeDefined();
+  expect(screen.getByText("Publication paused")).toBeDefined();
 
-  fireEvent.click(screen.getByRole("button", { name: `Run actions: ${run.ticket}` }));
-  fireEvent.click(screen.getByRole("menuitem", { name: "Resume run" }));
+  fireEvent.click(screen.getByRole("button", { name: "Resume run" }));
 
   expect(pause).toHaveBeenLastCalledWith({ sessionId: "pi-session", id: run.id, paused: false });
   await waitFor(() => expect(refresh).toHaveBeenCalledTimes(2));

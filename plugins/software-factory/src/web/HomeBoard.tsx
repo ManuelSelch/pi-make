@@ -38,13 +38,13 @@ function RunRow({ repo, run, actions, pinned, pin }: { repo: HomeRepo; run: Home
   const retry = useRunAction(() => retryChecks(repo, run));
   const recheck = useRunAction(() => recheckCi(repo, run.id));
   const ready = repo.board.status === "ready";
-  const canAct = ready && !sessionAvailable && !run.cancelling && !run.paused;
-  const issue = run.replyQueued ? "Reply queued" : run.paused ? undefined : run.issue === "question" ? "Question" : run.issue === "paused" ? "Paused — continue in session" : run.issue === "approval" ? "Needs approval" : run.issue === "review" ? run.canRetryChecks ? "Checks blocked" : "Needs review" : undefined;
+  const canAct = ready && !sessionAvailable && !run.cancelling;
+  const issue = run.replyQueued ? "Reply queued" : run.issue === "question" ? "Question" : run.issue === "paused" ? "Paused — continue in session" : revision ? "Needs approval" : run.issue === "review" ? run.canRetryChecks ? "Checks blocked" : "Needs review" : undefined;
   return <article className="sf-home-list-row" aria-label={`${repo.repository} ${run.ticket}`}>
     <div>
       <RunLabel repository={repo.repository} run={run} stage={runStation(run)}/>
       {issue && <Text size="xs" c="dimmed" role={run.replyQueued ? "status" : undefined}>{issue}</Text>}
-      {run.paused && <Text size="xs" c="dimmed" role="status">Paused</Text>}
+      {run.paused && <Text size="xs" c="dimmed" role="status">Publication paused</Text>}
       <RunEvidence run={run}/>
       <RunCI run={run}/>
       <CancellationStatus run={run}/>

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { createCommands } from "../commands.js";
 import type { Config } from "../config.js";
@@ -101,6 +101,164 @@ test("uses a separate worktree, checks the integrated SHA, and reconciles repeat
     expect(f.raw("-C", f.remote, "rev-parse", "main")).toBe(result.candidate.sha);
     expect(f.git("rev-parse", "HEAD")).toBe(result.candidate.base);
   } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+async function stageFixture(f: Awaited<ReturnType<typeof setup>>, path: string) {
+  const integrated = await f.commands.integrate({ ...f.item, worktree: path });
+  if (integrated.kind !== "ready") throw new Error("expected integrated candidate");
+  return integrated.candidate;
+}
+
+test("stages and confirms only the task branch, including exact retries and fast-forward repairs", async () => {
+  const f = await setup();
+  try {
+    const path = await f.commands.checkout(f.item);
+    const branch = `software-factory/${basename(path)}`;
+    await writeFile(join(path, "feature.txt"), "agent edit\n");
+    const first = await stageFixture(f, path);
+    await writeFile(join(f.repository, ".git", "hooks", "pre-push"), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+
+    expect(await f.commands.branchMatches(branch, first.sha)).toBe(false);
+    expect(await f.commands.stageBranch(path, first, undefined)).toEqual({ kind: "accepted", branch });
+    expect(await f.commands.stageBranch(path, first, undefined)).toEqual({ kind: "accepted", branch });
+    expect(await f.commands.branchMatches(branch, first.sha)).toBe(true);
+    expect(f.raw("-C", f.remote, "rev-parse", "main")).toBe(first.base);
+
+    await writeFile(join(path, "feature.txt"), "repair\n");
+    const repaired = await stageFixture(f, path);
+    expect(await f.commands.stageBranch(path, repaired, undefined)).toEqual({ kind: "remote-changed" });
+    expect(await f.commands.stageBranch(path, repaired, first.sha)).toEqual({ kind: "accepted", branch });
+    expect(await f.commands.branchMatches(branch, first.sha)).toBe(false);
+    expect(await f.commands.branchMatches(branch, repaired.sha)).toBe(true);
+
+    f.raw("-C", f.remote, "update-ref", "-d", `refs/heads/${branch}`);
+    expect(await f.commands.stageBranch(path, repaired, first.sha)).toEqual({ kind: "remote-changed" });
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("the advertised ref must match even when a racing remote edit could fast-forward", async () => {
+  const f = await setup();
+  try {
+    const path = await f.commands.checkout(f.item);
+    const branch = `software-factory/${basename(path)}`;
+    await writeFile(join(path, "feature.txt"), "agent edit\n");
+    const candidate = await stageFixture(f, path);
+    let reads = 0;
+    const commands = createCommands(f.config, new AbortController().signal, async () => {
+      if (++reads === 2) f.git("push", "origin", `${candidate.base}:refs/heads/${branch}`);
+    });
+
+    expect(await commands.stageBranch(path, candidate, undefined)).toEqual({ kind: "remote-changed" });
+    expect(await f.commands.branchMatches(branch, candidate.base)).toBe(true);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("a retry cannot accept a staged ref that disappears during preflight", async () => {
+  const f = await setup();
+  try {
+    const path = await f.commands.checkout(f.item);
+    const branch = `software-factory/${basename(path)}`;
+    await writeFile(join(path, "feature.txt"), "agent edit\n");
+    const candidate = await stageFixture(f, path);
+    expect(await f.commands.stageBranch(path, candidate, undefined)).toEqual({ kind: "accepted", branch });
+    let reads = 0;
+    const commands = createCommands(f.config, new AbortController().signal, async () => {
+      if (++reads === 2) f.raw("-C", f.remote, "update-ref", "-d", `refs/heads/${branch}`);
+    });
+
+    expect(await commands.stageBranch(path, candidate, undefined)).toEqual({ kind: "remote-changed" });
+    expect(await f.commands.branchMatches(branch, candidate.sha)).toBe(false);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("never forces a branch update even when the expected remote SHA matches", async () => {
+  const f = await setup();
+  try {
+    const path = await f.commands.checkout(f.item);
+    const branch = `software-factory/${basename(path)}`;
+    await writeFile(join(path, "feature.txt"), "agent edit\n");
+    const candidate = await stageFixture(f, path);
+    const other = f.git("commit-tree", `${candidate.base}^{tree}`, "-p", candidate.base, "-m", "remote edit");
+    f.git("push", "origin", `${other}:refs/heads/${branch}`);
+
+    await expect(f.commands.stageBranch(path, candidate, other)).rejects.toThrow();
+    expect(await f.commands.branchMatches(branch, other)).toBe(true);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("rejects same-repo lookalikes, branch mismatches, and invalid ref or SHA arguments", async () => {
+  const f = await setup();
+  try {
+    const path = await f.commands.checkout(f.item);
+    await writeFile(join(path, "feature.txt"), "agent edit\n");
+    const candidate = await stageFixture(f, path);
+    const forged = join(f.root, "forged");
+    f.git("worktree", "add", "-b", "software-factory/forged", forged, candidate.sha);
+
+    await expect(f.commands.stageBranch(forged, candidate, undefined)).rejects.toThrow("ownership check failed");
+    await expect(f.commands.stageBranch(f.repository, candidate, undefined)).rejects.toThrow("ownership check failed");
+    await expect(f.commands.stageBranch(path, candidate, "--force")).rejects.toThrow();
+    await expect(f.commands.branchMatches("software-factory/task:refs/heads/main", candidate.sha)).rejects.toThrow();
+    await expect(f.commands.branchMatches(`software-factory/${basename(path)}`, "--all")).rejects.toThrow();
+    f.raw("-C", path, "switch", "-c", "software-factory/wrong");
+    await expect(f.commands.stageBranch(path, candidate, undefined)).rejects.toThrow("ownership check failed");
+    expect(f.git("ls-remote", "--heads", "origin")).toBe(`${candidate.base}\trefs/heads/main`);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("staging stops on dirty or stale candidates and observes cancellation before pushing", async () => {
+  const f = await setup();
+  try {
+    const path = await f.commands.checkout(f.item);
+    await writeFile(join(path, "feature.txt"), "agent edit\n");
+    const candidate = await stageFixture(f, path);
+
+    await expect(f.commands.stageBranch(path, candidate, undefined, AbortSignal.abort())).rejects.toMatchObject({ name: "AbortError" });
+    f.git("config", "status.showUntrackedFiles", "no");
+    await writeFile(join(path, "untracked.txt"), "untracked edit\n");
+    expect(await f.commands.stageBranch(path, candidate, undefined)).toEqual({ kind: "moved" });
+    await rm(join(path, "untracked.txt"));
+
+    let reads = 0;
+    const commands = createCommands(f.config, new AbortController().signal, async () => {
+      if (++reads !== 3) return;
+      f.git("commit", "--allow-empty", "-m", "upstream moved");
+      f.git("push", "origin", "main");
+    });
+    expect(await commands.stageBranch(path, candidate, undefined)).toEqual({ kind: "moved" });
+    expect(await f.commands.branchMatches(`software-factory/${basename(path)}`, candidate.sha)).toBe(false);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test.each([".pi/pipeline.yaml", ".github/workflows/ci.yml"])("does not stage changes to %s", async file => {
+  const f = await setup();
+  try {
+    const path = await f.commands.checkout(f.item);
+    await mkdir(dirname(join(path, file)), { recursive: true });
+    await writeFile(join(path, file), "changed definition\n");
+    const candidate = await stageFixture(f, path);
+
+    await expect(f.commands.stageBranch(path, candidate, undefined)).rejects.toThrow("Pipeline or GitHub Actions definition changed.");
+    expect(await f.commands.branchMatches(`software-factory/${basename(path)}`, candidate.sha)).toBe(false);
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("CI queries the task branch when specified and the configured target otherwise", async () => {
+  const f = await setup();
+  try {
+    const branch = `software-factory/${basename(await f.commands.checkout(f.item))}`;
+    const commit = f.git("rev-parse", "HEAD");
+    const output = JSON.stringify([{ status: "completed", conclusion: "success", url: "https://github.com/test/repo/actions/runs/1", headSha: commit, databaseId: 1 }]);
+    await writeFile(join(f.root, "gh"), `#!/bin/sh\n[ "$1 $2 $3 $4 $5 $7 $8 $9" = 'run list --repo test/repo --branch --workflow ci.yml --commit' ] || exit 1\n[ "$6" = "$EXPECTED_BRANCH" ] && [ "\${10}" = '${commit}' ] || exit 1\nprintf '%s' '${output}'\n`, { mode: 0o700 });
+    vi.stubEnv("PATH", `${f.root}:${process.env.PATH}`);
+    vi.stubEnv("EXPECTED_BRANCH", "main");
+    expect(await f.commands.ci(commit)).toMatchObject({ outcome: "green" });
+
+    vi.stubEnv("EXPECTED_BRANCH", branch);
+    expect(await f.commands.ci(commit, undefined, branch)).toMatchObject({ outcome: "green" });
+    await expect(f.commands.ci(commit, undefined, "--help")).rejects.toThrow();
+    await expect(f.commands.ci("--help", undefined, branch)).rejects.toThrow();
+  } finally { vi.unstubAllEnvs(); await rm(f.root, { recursive: true, force: true }); }
 });
 
 test("cancelling local checks waits for the pipeline's signal handler to finish", async () => {

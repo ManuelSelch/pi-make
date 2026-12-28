@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import { checkSummary, type CheckSummary } from "../contract.js";
@@ -16,7 +16,8 @@ const slug = (value: string, limit: number) => {
   const truncated = value.normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^a-z0-9]+/gi, "-").replace(/^-+/, "").slice(0, limit);
   return truncated.endsWith("-") ? truncated.slice(0, -1) : truncated;
 };
-const sha = z.string().regex(/^[a-f0-9]{40,64}$/);
+const sha = z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/);
+const taskBranch = (name: string) => `software-factory/${name}`;
 const pipelineResult = z.object({ suite: z.string(), job: z.string().optional(), outcome: z.string(), changedDuringRun: z.boolean().optional(), excerpt: z.string().optional(), logPath: z.string().optional() });
 const protectedDefinitions = [".pi/pipeline.yaml", ".github/workflows"];
 const pipelineOutput = z.object({
@@ -114,10 +115,59 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
     return null;
   }
   async function currentCandidate(path: string, candidate: Candidate) {
-    return await git(path, "rev-parse", "HEAD") === candidate.sha && !await git(path, "status", "--porcelain");
+    return await git(path, "rev-parse", "HEAD") === candidate.sha &&
+      !await git(path, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none");
   }
   async function assertCandidate(path: string, candidate: NonNullable<Run["candidate"]>) {
     if (!await currentCandidate(path, candidate)) throw new Error("Factory candidate changed after it was sealed.");
+  }
+  async function assertProtectedDefinitions(path: string, candidate: Candidate) {
+    if (await git(path, "diff", "--no-ext-diff", "--no-textconv", "--name-only", candidate.base, candidate.sha, "--", ...protectedDefinitions))
+      throw new Error("Pipeline or GitHub Actions definition changed.");
+  }
+  function branchRef(branch: string) {
+    if (branch === config.branch || !/^software-factory\/[a-zA-Z0-9][a-zA-Z0-9-]*$/.test(branch))
+      throw new Error("Invalid Factory branch.");
+    return `refs/heads/${branch}`;
+  }
+  async function advertisedBranch(ref: string) {
+    await verifyRemote();
+    const listing = await git(config.repository, "ls-remote", "--refs", "--", config.remote, ref);
+    if (!listing) return undefined;
+    const [oid, name, extra] = listing.split("\t");
+    if (name !== ref || extra !== undefined) throw new Error("Unexpected Factory remote ref.");
+    return sha.parse(oid);
+  }
+  // Compare the advertisement used by this push, not just a preflight read.
+  // Git's receiver also checks that old OID when it updates the ref.
+  async function writePushHook(hooks: string, ref: string, commit: string, expected: string) {
+    const hook = [
+      "#!/bin/sh", "IFS=' ' read -r local_ref local_sha remote_ref remote_sha || exit 1",
+      `[ "$local_sha" = '${commit}' ] && [ "$remote_sha" = '${expected}' ] || exit 1`,
+      `[ "$remote_ref" = '${ref}' ] || exit 1`,
+      "if IFS=' ' read -r extra; then exit 1; fi", "exit 0",
+    ].join("\n") + "\n";
+    await writeFile(join(hooks, "pre-push"), hook, { mode: 0o700 });
+  }
+  async function ownedBranch(path: string) {
+    const roots = await Promise.all([config.worktrees, config.previousWorktrees].map(root => realpath(root).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    })));
+    const branch = taskBranch(basename(path));
+    const invalid = () => new Error("Factory worktree ownership check failed.");
+    if (!roots.includes(dirname(path))) throw invalid();
+    const [top, common, primary, directory, head] = await Promise.all([
+      git(path, "rev-parse", "--show-toplevel").then(top => realpath(top)), gitCommon(path), gitCommon(config.repository),
+      git(path, "rev-parse", "--absolute-git-dir").then(directory => realpath(directory)), git(path, "branch", "--show-current"),
+    ]);
+    if (top !== path || common !== primary || directory === common || head !== branch) throw invalid();
+    const marker = await lstat(join(directory, "pi-pipeline-no-auto")).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") throw invalid();
+      throw error;
+    });
+    if (!marker.isFile()) throw invalid();
+    return branch;
   }
   function taskCheckout(item: Run) {
     const key = taskKey(item.attemptId ? `${item.id}\0${item.attemptId}` : item.id);
@@ -131,7 +181,7 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
   async function markWorktree(item: Run, path: string) {
     const { root, name } = taskCheckout(item);
     const expected = join(await realpath(root), name);
-    if (await realpath(path) !== expected || await gitCommon(path) !== await gitCommon(config.repository) || await git(path, "branch", "--show-current") !== `software-factory/${name}`)
+    if (await realpath(path) !== expected || await gitCommon(path) !== await gitCommon(config.repository) || await git(path, "branch", "--show-current") !== taskBranch(name))
       throw new Error("Factory worktree ownership check failed.");
     // The Pi pipeline extension reads this private Git worktree metadata, not a tracked config change.
     const marker = await git(path, "rev-parse", "--path-format=absolute", "--git-path", "pi-pipeline-no-auto");
@@ -140,7 +190,7 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
     });
     return expected;
   }
-  const ports: Pick<Ports, "checkout" | "prepareCiRepair" | "integrate" | "check" | "inspect" | "push" | "published" | "ci"> = {
+  const ports: Pick<Ports, "checkout" | "prepareCiRepair" | "integrate" | "check" | "candidateCurrent" | "stageBranch" | "branchMatches" | "push" | "published" | "ci"> = {
     async checkout(item) {
       const { root, name } = taskCheckout(item);
       if (item.worktree) return markWorktree(item, item.worktree);
@@ -152,7 +202,7 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       });
       if (!found) {
         const main = await fetchBase();
-        await git(config.repository, "worktree", "add", "-b", `software-factory/${name}`, "--", path, main);
+        await git(config.repository, "worktree", "add", "-b", taskBranch(name), "--", path, main);
       }
       return markWorktree(item, path);
     },
@@ -188,8 +238,7 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       if (await fetchBase() !== candidate.base) return { kind: "moved" };
       await assertCandidate(path, candidate);
       // Fail closed on modified pipeline definitions, even if an old approval exists for the new contents.
-      if (await git(path, "diff", "--name-only", candidate.base, candidate.sha, "--", ...protectedDefinitions))
-        throw new Error("Pipeline or GitHub Actions definition changed.");
+      await assertProtectedDefinitions(path, candidate);
       if (item.approval) {
         const files = await patchFiles(path, candidate);
         const reviewedFiles = await patchFiles(path, item.approval);
@@ -214,11 +263,56 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       return { ok: !failed.length, summary, configFingerprint,
         detail: failed.map(result => `${result.suite}${result.job ? `/${result.job}` : ""}: ${result.outcome}\n${result.excerpt ?? ""}`).join("\n").slice(-6500) };
     },
-    async inspect(path, candidate) {
-      if (!await currentCandidate(path, candidate)) return null;
-      const patch = await git(path, "--no-pager", "diff", "--no-ext-diff", "--no-textconv", "--binary", candidate.base, candidate.sha, "--");
-      if (Buffer.byteLength(patch) > 160_000) throw new Error("The full review diff exceeds the Factory limit.");
-      return patch;
+    async candidateCurrent(path, candidate) {
+      await ownedBranch(await realpath(path));
+      return currentCandidate(path, candidate);
+    },
+    async stageBranch(path, candidate, previous, operation) {
+      operation?.throwIfAborted();
+      const commit = sha.parse(candidate.sha);
+      const base = sha.parse(candidate.base);
+      const sealed = { sha: commit, base };
+      const expected = previous === undefined ? undefined : sha.parse(previous);
+      const checkout = await realpath(path);
+      const branch = await ownedBranch(checkout);
+      const ref = branchRef(branch);
+      const advertised = await advertisedBranch(ref);
+      if (commit === base || !await ancestor(base, commit, checkout)) throw new Error("A staged candidate must advance the verified remote base.");
+      await assertProtectedDefinitions(checkout, sealed);
+      operation?.throwIfAborted();
+      if (advertised === commit) {
+        const latest = await advertisedBranch(ref);
+        operation?.throwIfAborted();
+        return latest === commit ? { kind: "accepted", branch } : { kind: "remote-changed" };
+      }
+      if (advertised !== expected) return { kind: "remote-changed" };
+      if (await fetchBase() !== base || !await currentCandidate(checkout, sealed)) return { kind: "moved" };
+
+      const hooks = await mkdtemp(join(tmpdir(), "factory-stage-"));
+      try {
+        await writePushHook(hooks, ref, commit, expected ?? "0".repeat(commit.length));
+        if (await fetchBase() !== base) return { kind: "moved" };
+        await ownedBranch(checkout);
+        if (!await currentCandidate(checkout, sealed)) return { kind: "moved" };
+        operation?.throwIfAborted();
+        // Use the verified repository's configuration. A started push settles before reconciliation.
+        try {
+          await run("git", ["-c", `core.hooksPath=${hooks}`, "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no",
+            "push", "--", config.remote, `${commit}:${ref}`], config.repository);
+        } catch (error) {
+          if (operation?.aborted) throw error;
+          const latest = await advertisedBranch(ref);
+          if (latest !== commit) {
+            if (latest !== expected) return { kind: "remote-changed" };
+            throw error;
+          }
+        }
+        return { kind: "accepted", branch };
+      } finally { await rm(hooks, { recursive: true, force: true }); }
+    },
+    async branchMatches(branch, commit) {
+      const expected = sha.parse(commit);
+      return await advertisedBranch(branchRef(branch)) === expected;
     },
     async published(commit) {
       // Confirmation can continue while another run uses the repository's normal base ref.
@@ -235,19 +329,12 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       const hooks = await mkdtemp(join(tmpdir(), "factory-push-"));
       const target = `refs/heads/${config.branch}`;
       try {
-        // Git supplies the advertised remote SHA to the local hook. Reject even an otherwise
-        // fast-forward push if it would replace a base other than the one verified locally.
-        const hook = [
-          "#!/bin/sh", "IFS=' ' read -r local_ref local_sha remote_ref remote_sha || exit 1",
-          `[ "$local_sha" = '${sha.parse(candidate.sha)}' ] && [ "$remote_sha" = '${sha.parse(candidate.base)}' ] || exit 1`,
-          `[ "$remote_ref" = '${target}' ] || exit 1`,
-          "if IFS=' ' read -r extra; then exit 1; fi", "exit 0",
-        ].join("\n") + "\n";
-        await writeFile(join(hooks, "pre-push"), hook, { mode: 0o700 });
+        await writePushHook(hooks, target, sha.parse(candidate.sha), sha.parse(candidate.base));
         await verifyRemote();
         operation?.throwIfAborted();
         // Do not abort git push once started. The caller reconciles against the remote after it settles.
-        await run("git", ["-c", `core.hooksPath=${hooks}`, "push", "--", config.remote, `${candidate.sha}:${target}`], path);
+        await run("git", ["-c", `core.hooksPath=${hooks}`, "-c", "push.followTags=false", "-c", "push.recurseSubmodules=no",
+          "push", "--", config.remote, `${candidate.sha}:${target}`], config.repository);
       } catch (error) {
         if (operation?.aborted) throw error;
         const latest = await fetchBase();
@@ -257,9 +344,11 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       } finally { await rm(hooks, { recursive: true, force: true }); }
       return "accepted";
     },
-    async ci(commit, operation) {
+    async ci(commit, operation, branch = config.branch) {
       operation?.throwIfAborted();
-      const json = await run("gh", ["run", "list", "--repo", config.githubRepository, "--branch", config.branch, "--workflow", config.ciWorkflow,
+      sha.parse(commit);
+      if (branch !== config.branch) branchRef(branch);
+      const json = await run("gh", ["run", "list", "--repo", config.githubRepository, "--branch", branch, "--workflow", config.ciWorkflow,
         "--commit", commit, "--event", "push", "--limit", "20", "--json", "status,conclusion,url,headSha,databaseId"], config.repository, 60_000, operation);
       const match = ciResult.parse(JSON.parse(json)).filter(result => result.headSha === commit).sort((a, b) => b.databaseId - a.databaseId)[0];
       if (!match) return { outcome: "waiting" };

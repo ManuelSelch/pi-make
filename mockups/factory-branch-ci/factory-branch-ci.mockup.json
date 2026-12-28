@@ -1,0 +1,15 @@
+{
+  "label": "Factory branch CI",
+  "revision": "3",
+  "status": "approved",
+  "approvedVariant": "session",
+  "variants": [{ "value": "session", "label": "Session" }],
+  "states": [
+    { "value": "running", "label": "Branch CI running" },
+    { "value": "green", "label": "Branch CI passed" },
+    { "value": "failed", "label": "Repair limit reached" },
+    { "value": "main", "label": "CI on main" },
+    { "value": "working", "label": "Working" }
+  ],
+  "toggles": []
+}

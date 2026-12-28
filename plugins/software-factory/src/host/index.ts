@@ -87,7 +87,7 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
         let reload: Promise<boolean> | undefined;
         const loop = createCoordinator({
           ...store, ...commands, tracker, stopped: () => context.signal.aborted || controller.signal.aborted,
-          describe() { return { ...config.statuses, branch: config.branch, target: `${config.remote}/${config.branch}`, factory: config.factoryAssigneeId, reviewer: config.reviewerId, retries: config.repairLimit, ciTimeoutMs: config.ciTimeoutMs, workerLimit: config.workerLimit }; },
+          describe() { return { ...config.statuses, branch: config.branch, factory: config.factoryAssigneeId, reviewer: config.reviewerId, retries: config.repairLimit, ciTimeoutMs: config.ciTimeoutMs, workerLimit: config.workerLimit }; },
           async session(run) {
             if (!run.worktree) throw new Error("Factory worktree unavailable.");
             let id = run.sessionId;
@@ -285,6 +285,13 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
           const current = await scope(input);
           return current && await current.ensureVerified() ? current.loop.retryChecks(id).catch(() => false) : false;
         },
+        async "pause-run"({ id, paused, ...input }) {
+          return await (await scope(input))?.loop.pauseRun(id, paused).catch(() => false) ?? false;
+        },
+        async "recheck-ci"({ id, ...input }) {
+          const current = await scope(input);
+          return current && await current.ensureVerified() ? current.loop.recheckCi(id).catch(() => false) : false;
+        },
         async "cancel-run"({ id, ...input }) {
           return await (await scope(input))?.loop.cancelRun(id).catch(() => false) ?? false;
         },
@@ -295,17 +302,9 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
           const current = await scope(input);
           return current && await current.ensureVerified() ? current.loop.restartRun(id).catch(() => false) : false;
         },
-        async review({ id, ...input }) {
-          const current = await scope(input);
-          return current && await current.ensureVerified() ? current.loop.review(id).catch(() => null) : null;
-        },
         async approve({ id, revision, ...input }) {
           const current = await scope(input);
           return current && await current.ensureVerified() ? current.loop.decide(id, revision).catch(() => false) : false;
-        },
-        async "request-changes"({ id, revision, feedback, ...input }) {
-          const current = await scope(input);
-          return current && await current.ensureVerified() ? current.loop.decide(id, revision, feedback).catch(() => false) : false;
         },
       });
       try {

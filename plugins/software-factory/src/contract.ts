@@ -8,13 +8,15 @@ export const checkSummary = z.object({
 });
 export type CheckSummary = z.infer<typeof checkSummary>;
 const runEvidence = { approved: z.boolean().optional(), localChecks: checkSummary.optional() };
-export const phases = ["Queued", "Implementing", "Merge", "Local checks", "Approval", "Push", "CI on main", "Done"] as const;
+export const phases = ["Queued", "Working", "Merge", "Local checks", "Approval", "Branch CI", "Push", "CI on main", "Done"] as const;
 export const boardSchema = z.object({
   status: z.enum(["unconfigured", "other-repo", "ready", "unavailable"]),
   branch: z.string(),
   active: z.array(task.extend({
     ...runEvidence, phase: z.enum(phases), since: z.number(), issue: z.enum(["local", "ci", "merge", "question", "paused", "approval", "review"]).optional(),
-    returnedFrom: z.enum(["Merge", "Local checks", "Approval", "CI on main"]).optional(),
+    returnedFrom: z.enum(["Merge", "Local checks", "Approval", "Branch CI", "CI on main"]).optional(),
+    approvalRevision: z.string().uuid().optional(), paused: z.boolean().optional(), canPause: z.boolean().optional(), canRecheckCi: z.boolean().optional(),
+    featureBranch: z.string().optional(), branchCiStatus: z.enum(["running", "green", "failed"]).optional(), branchCiUrl: z.string().url().optional(),
     replyQueued: z.boolean().optional(), cancelling: z.boolean().optional(), confirmingPush: z.boolean().optional(), canRetryChecks: z.boolean().optional(),
     reason: z.string().max(800).optional(), sessionId: z.string().optional(), sessionPath: z.string().optional(), ciUrl: z.string().url().optional(),
   })),
@@ -40,7 +42,6 @@ const selection = z.object({
   repository: z.string().optional(), project: z.string().optional(), branch: z.string().optional(), account: z.string().optional(),
   accounts: z.array(z.object({ id: z.string(), name: z.string() })),
 });
-const review = z.object({ id: z.string(), ticket: z.string(), revision: z.string(), sha: z.string(), base: z.string(), target: z.string(), patch: z.string() });
 export type Selection = z.infer<typeof selection>;
 const repositorySettings = z.object({
   status: z.enum(["ready", "unavailable"]), mappingsAvailable: z.boolean(),
@@ -51,7 +52,6 @@ const repositorySettings = z.object({
   })),
 });
 export type RepositorySettings = z.infer<typeof repositorySettings>;
-export type Review = z.infer<typeof review>;
 const session = z.object({ sessionId: z.string().min(1) });
 const repository = z.object({ repositoryId: z.string().min(1) });
 export type RunScope = z.infer<typeof session> | z.infer<typeof repository>;
@@ -59,7 +59,7 @@ const actionInput = <T extends z.ZodRawShape>(shape: T) => z.union([session.exte
 const run = { id: z.string().min(1) };
 const candidate = { ...run, revision: z.string().uuid() };
 export const factoryContract = defineRemoteContract({
-  id: "software-factory", version: 8,
+  id: "software-factory", version: 9,
   methods: {
     board: { input: session, output: boardSchema },
     "session-run": { input: session, output: sessionRun.nullable() },
@@ -70,11 +70,11 @@ export const factoryContract = defineRemoteContract({
     "remove-repository": { input: repository, output: z.enum(["removed", "in-use", "unavailable"]) },
     "reload-queue": { input: repository, output: z.boolean() },
     "retry-checks": { input: actionInput(run), output: z.boolean() },
+    "pause-run": { input: actionInput({ ...run, paused: z.boolean() }), output: z.boolean() },
+    "recheck-ci": { input: actionInput(run), output: z.boolean() },
     "cancel-run": { input: actionInput(run), output: z.boolean() },
     "remove-run": { input: actionInput(run), output: z.boolean() },
     "restart-run": { input: actionInput(run), output: z.boolean() },
-    review: { input: actionInput(run), output: review.nullable() },
     approve: { input: actionInput(candidate), output: z.boolean() },
-    "request-changes": { input: actionInput({ ...candidate, feedback: z.string().trim().min(1).max(10_000) }), output: z.boolean() },
   },
 });

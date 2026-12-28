@@ -56,6 +56,7 @@ export function canonicalGitHubRemote(url: string) {
 }
 
 export function selectCiWorkflow(files: { path: string; source: string }[], branch: string) {
+  const matches = (name: string) => name === branch || name === "**" || (name === "software-factory/**" && branch.startsWith("software-factory/"));
   const triggers = (value: unknown) => {
     if (value === "push" || Array.isArray(value) && value.includes("push")) return true;
     if (!value || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, "push")) return false;
@@ -68,11 +69,11 @@ export function selectCiWorkflow(files: { path: string; source: string }[], bran
     }).parse(push);
     if (!filters.branches && !filters["branches-ignore"] && (filters.tags || filters["tags-ignore"])) return false;
     for (const list of [filters.branches, filters["branches-ignore"]]) {
-      if (list?.some(pattern => pattern !== "**" && /[?!*+\[\]\\]/.test(pattern)))
+      if (list?.some(pattern => pattern !== "**" && pattern !== "software-factory/**" && /[?!*+\[\]\\]/.test(pattern)))
         throw new SetupFailure("unsupported-workflow", "Push CI branch patterns are ambiguous.", branch);
     }
-    if (filters.branches && !filters.branches.some(name => name === branch || name === "**")) return false;
-    if (filters["branches-ignore"]?.some(name => name === branch || name === "**")) return false;
+    if (filters.branches && !filters.branches.some(matches)) return false;
+    if (filters["branches-ignore"]?.some(matches)) return false;
     if (filters.paths || filters["paths-ignore"]) throw new SetupFailure("unsupported-workflow", "Path-filtered push CI cannot be verified automatically.", branch);
     return true;
   };
@@ -86,6 +87,15 @@ export function selectCiWorkflow(files: { path: string; source: string }[], bran
   if (!candidates.length) throw new SetupFailure("missing-workflow", "Expected exactly one push workflow; none found.", branch);
   if (candidates.length > 1) throw new SetupFailure("ambiguous-workflow", "Expected exactly one push workflow; multiple found.", branch);
   return basename(candidates[0]!.path);
+}
+
+export function selectFactoryCiWorkflow(files: Parameters<typeof selectCiWorkflow>[0], target: string) {
+  const workflow = selectCiWorkflow(files, target);
+  const error = () => new SetupFailure("unsupported-workflow", "Use the same push workflow on the target and software-factory/** feature branches.", target);
+  try {
+    if (selectCiWorkflow(files, "software-factory/probe") !== workflow) throw error();
+  } catch { throw error(); }
+  return workflow;
 }
 
 export async function inspectRepository(projectPath: string) {
@@ -113,7 +123,7 @@ export async function discoverTarget(projectPath: string) {
   const names = (await git(repository, "ls-tree", "-r", "--name-only", scratch, "--", ".github/workflows"))
     .split("\n").filter(name => /^\.github\/workflows\/[\w.-]+\.ya?ml$/.test(name));
   const workflows = await Promise.all(names.map(async path => ({ path, source: await git(repository, "show", `${scratch}:${path}`) })));
-  return { repository, branch, githubRepository: remote, ciWorkflow: selectCiWorkflow(workflows, branch) };
+  return { repository, branch, githubRepository: remote, ciWorkflow: selectFactoryCiWorkflow(workflows, branch) };
 }
 
 export const repositoryId = (projectPath: string) => digest(projectPath);

@@ -6,7 +6,7 @@ import type { Board } from "../contract.js";
 type ActiveRun = Board["active"][number];
 export type SessionLink = Pick<ActiveRun, "sessionId" | "sessionPath">;
 
-export function RunMenu({ run, repository, cancel, setPaused }: { run: ActiveRun; repository?: string; cancel?(): Promise<boolean>; setPaused?(paused: boolean): Promise<boolean> }) {
+export function RunMenu({ run, repository, cancel, setPaused, inlinePause }: { run: ActiveRun; repository?: string; cancel?(): Promise<boolean>; setPaused?(paused: boolean): Promise<boolean>; inlinePause?: boolean }) {
   const [opened, setOpened] = useState(false);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -26,14 +26,17 @@ export function RunMenu({ run, repository, cancel, setPaused }: { run: ActiveRun
     finally { setPending(false); }
   }
   if (run.cancelling || (!cancel && !canPause)) return null;
+  const pauseLabel = run.paused ? "Resume run" : "Pause run";
+  const pauseIcon = run.paused ? <IconPlayerPlay size={15}/> : <IconPlayerPause size={15}/>;
   return <>
-    <Menu position="bottom-end" withinPortal>
+    {inlinePause && canPause && <ActionIcon color="gray" variant="subtle" size="sm" loading={pause.pending} aria-label={pauseLabel} onClick={() => void pause.invoke()}>{pauseIcon}</ActionIcon>}
+    {(cancel || !inlinePause) && <Menu position="bottom-end" withinPortal>
       <Menu.Target><ActionIcon color="gray" variant="subtle" size="sm" loading={pause.pending} aria-label={`Run actions: ${repository ? `${repository} ` : ""}${run.ticket}`}><IconDots size={17}/></ActionIcon></Menu.Target>
       <Menu.Dropdown>
-        {canPause && <Menu.Item leftSection={run.paused ? <IconPlayerPlay size={15}/> : <IconPlayerPause size={15}/>} onClick={() => void pause.invoke()}>{run.paused ? "Resume run" : "Pause run"}</Menu.Item>}
+        {!inlinePause && canPause && <Menu.Item leftSection={pauseIcon} onClick={() => void pause.invoke()}>{pauseLabel}</Menu.Item>}
         {cancel && <Menu.Item color="red" leftSection={<IconBan size={15}/>} onClick={() => { setFailed(false); setOpened(true); }}>Cancel run</Menu.Item>}
       </Menu.Dropdown>
-    </Menu>
+    </Menu>}
     {pause.failed && <Text size="xs" c="orange" role="status">Could not change the pause state.</Text>}
     {cancel && <Modal opened={opened} onClose={close} title="Cancel run?" centered closeOnEscape={!pending} closeOnClickOutside={!pending} withCloseButton={!pending}>
       <Stack gap="sm">
@@ -65,7 +68,7 @@ export function useRunAction(action: () => Promise<boolean>) {
 }
 
 export function approvalRevision(run: ActiveRun) {
-  return run.issue === "approval" && !run.cancelling && !run.paused ? run.approvalRevision : undefined;
+  return run.issue === "approval" && !run.cancelling ? run.approvalRevision : undefined;
 }
 
 const comparisonLabels = {

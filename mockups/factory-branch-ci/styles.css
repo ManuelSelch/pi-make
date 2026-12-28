@@ -1,0 +1,5 @@
+.session { max-width: 46rem; margin-inline: auto; padding: 1.5rem 1rem; }
+.ref { overflow-wrap: anywhere; }
+.ref code { margin-inline-start: .4rem; }
+.composer { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: .5rem; margin-block-start: 1.5rem; }
+.message { margin-inline-start: auto; width: fit-content; max-width: 90%; overflow-wrap: anywhere; }

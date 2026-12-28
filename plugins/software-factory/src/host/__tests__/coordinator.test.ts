@@ -18,8 +18,11 @@ function fixture() {
   const runs: Run[] = [];
   const checked = vi.fn<Ports["check"]>().mockResolvedValue(passed);
   const push = vi.fn<Ports["push"]>().mockResolvedValue("accepted");
+  const branchCi = vi.fn().mockResolvedValue({ outcome: "green" });
   const ci = vi.fn<Ports["ci"]>().mockResolvedValue({ outcome: "green" });
-  const inspect = vi.fn<Ports["inspect"]>().mockResolvedValue("-old\n+new");
+  const stageBranch = vi.fn().mockResolvedValue({ kind: "accepted", branch: "software-factory/t-1" });
+  const branchMatches = vi.fn().mockResolvedValue(true);
+  const candidateCurrent = vi.fn<Ports["candidateCurrent"]>().mockResolvedValue(true);
   const ports: Ports = {
     runs, save: async () => {},
     tracker: {
@@ -32,22 +35,23 @@ function fixture() {
     replyNotice: vi.fn(async () => {}),
     archiveSession: vi.fn<Ports["archiveSession"]>().mockResolvedValue(undefined),
     integrate: async () => ({ kind: "ready", candidate: { sha: "candidate", base: "base" } }),
-    check: checked, inspect, push, ci, published: async () => false, describe: () => ({ branch: "main", target: "origin/main", todo: "todo", progress: "doing", review: "review", done: "done", factory: "factory", reviewer: "human", retries: 1, ciTimeoutMs: 1000 }),
+    check: checked, candidateCurrent, push, stageBranch, branchMatches,
+    ci: (sha, signal, branch) => branch ? branchCi(sha, signal, branch) : ci(sha, signal), published: async () => false, describe: () => ({ branch: "main", todo: "todo", progress: "doing", review: "review", done: "done", factory: "factory", reviewer: "human", retries: 1, ciTimeoutMs: 1000 }),
   };
   let control = createCoordinator(ports);
   return {
     get control() { return control; }, restart() { control = createCoordinator(ports); },
-    ports, checked, ci, inspect, push, runs, status: () => status, assignee: () => assigneeId, setStatus: (value: string) => { status = value; },
+    ports, checked, ci, candidateCurrent, push, stageBranch, branchCi, branchMatches, runs, status: () => status, assignee: () => assigneeId, setStatus: (value: string) => { status = value; },
     async start(count = 1) {
       expect(await control.reloadQueue()).toBe(true);
       for (let i = 1; i < count; i++) await control.tick();
     },
     async tick(count = 1) { for (let i = 0; i < count; i++) await control.tick(); },
     async approve() {
-      const review = await control.review("id");
-      expect(review).toMatchObject({ sha: "candidate", base: "base", target: "origin/main" });
-      expect(await control.decide("id", review!.revision)).toBe(true);
-      return review!.revision;
+      const revision = control.board().active.find(run => run.id === "id")?.approvalRevision;
+      expect(revision).toBeDefined();
+      expect(await control.decide("id", revision!)).toBe(true);
+      return revision!;
     },
   };
 }
@@ -77,6 +81,116 @@ function repository(count: number, workerLimit?: number) {
   f.restart();
   return { ...f, get control() { return f.control; }, tasks };
 }
+
+test("stages the task branch before approval and holds main publication until both gates pass", async () => {
+  const f = fixture();
+  f.branchCi.mockResolvedValue({ outcome: "waiting" });
+
+  await f.start(6);
+
+  expect(f.stageBranch).toHaveBeenCalledWith("/work", { sha: "candidate", base: "base" }, undefined, expect.any(AbortSignal));
+  expect(f.branchCi).toHaveBeenCalledWith("candidate", expect.any(AbortSignal), "software-factory/t-1");
+  const run = f.control.board().active[0]!;
+  expect(run).toMatchObject({ branchCiStatus: "running", phase: "Branch CI" });
+  expect(await f.control.decide("id", run.approvalRevision!)).toBe(true);
+  expect(await f.control.pauseRun("id", true)).toBe(true);
+  f.restart();
+  f.branchCi.mockResolvedValue({ outcome: "green" });
+  await f.tick(4);
+
+  expect(f.push).not.toHaveBeenCalled();
+  expect(f.control.board().active[0]).toMatchObject({ approved: true, paused: true, branchCiStatus: "green" });
+
+  expect(await f.control.pauseRun("id", false)).toBe(true);
+  await f.tick(6);
+
+  expect(f.push).toHaveBeenCalledTimes(1);
+  expect(f.ci).toHaveBeenCalledWith("candidate", expect.any(AbortSignal));
+  expect(f.status()).toBe("done");
+});
+
+test("records approval while branch CI polling is in flight, then rejects a changed remote branch", async () => {
+  const f = fixture();
+  const pending = resultGate<{ outcome: "green" }>();
+  f.branchCi.mockReturnValue(pending.promise);
+  await f.start(5);
+  const poll = f.control.tick();
+  await vi.waitFor(() => expect(f.branchCi).toHaveBeenCalled());
+
+  const revision = f.control.board().active[0]?.approvalRevision;
+  expect(await f.control.decide("id", revision!)).toBe(true);
+  f.branchMatches.mockResolvedValue(false);
+  pending.resolve({ outcome: "green" });
+  await poll;
+  await f.tick(4);
+
+  expect(f.push).not.toHaveBeenCalled();
+  expect(f.control.board().active[0]).toMatchObject({ issue: "review", reason: expect.stringContaining("feature branch changed") });
+});
+
+test("rechecks the same branch commit after repair-limit handoff and still waits for approval", async () => {
+  const f = fixture();
+  const describe = f.ports.describe;
+  f.ports.describe = () => ({ ...describe(), retries: 0 });
+  f.restart();
+  f.branchCi.mockResolvedValue({ outcome: "red" });
+  await f.start(7);
+  expect(f.control.board().active[0]).toMatchObject({ canRecheckCi: true, branchCiStatus: "failed" });
+
+  f.branchCi.mockResolvedValue({ outcome: "green" });
+  expect(await f.control.recheckCi("id")).toBe(true);
+  await f.tick(3);
+
+  expect(f.stageBranch).toHaveBeenCalledTimes(1);
+  expect(f.branchCi).toHaveBeenLastCalledWith("candidate", expect.any(AbortSignal), "software-factory/t-1");
+  expect(f.push).not.toHaveBeenCalled();
+  expect(f.control.board().active[0]).toMatchObject({ branchCiStatus: "green", approvalRevision: expect.any(String) });
+});
+
+test("rechecks the published commit after main CI handoff without another push", async () => {
+  const f = fixture();
+  const describe = f.ports.describe;
+  f.ports.describe = () => ({ ...describe(), retries: 0 });
+  f.restart();
+  f.ci.mockResolvedValue({ outcome: "red" });
+  await f.start(6);
+  await f.approve();
+  await f.tick(6);
+
+  expect(f.control.board().active[0]).toMatchObject({ canRecheckCi: true, phase: "CI on main" });
+  expect(f.ports.archiveSession).not.toHaveBeenCalled();
+
+  f.ci.mockResolvedValue({ outcome: "green" });
+  expect(await f.control.recheckCi("id")).toBe(true);
+  await f.tick(4);
+
+  expect(f.push).toHaveBeenCalledTimes(1);
+  expect(f.ci).toHaveBeenLastCalledWith("candidate", expect.any(AbortSignal));
+  expect(f.status()).toBe("done");
+  expect(f.ports.archiveSession).toHaveBeenCalledExactlyOnceWith("/saved");
+});
+
+test("uses normal session chat to repair an exhausted branch run without lifting an explicit pause", async () => {
+  const f = fixture();
+  const describe = f.ports.describe;
+  f.ports.describe = () => ({ ...describe(), retries: 0 });
+  f.restart();
+  f.branchCi.mockResolvedValueOnce({ outcome: "red" });
+  await f.start(7);
+  expect(await f.control.pauseRun("id", true)).toBe(true);
+  const record = vi.fn();
+  const prompt = vi.spyOn(f.ports, "prompt");
+  f.ports.integrate = async () => ({ kind: "ready", candidate: { sha: "fixed", base: "base" } });
+
+  expect(await f.control.answer("session", "/saved", "Please repair this check.", record)).toBe(true);
+  await f.tick(8);
+
+  expect(prompt).toHaveBeenCalledWith("session", expect.stringContaining("Please repair this check."), expect.any(AbortSignal), true);
+  expect(record).toHaveBeenCalledExactlyOnceWith("Please repair this check.");
+  expect(f.stageBranch).toHaveBeenLastCalledWith("/work", { sha: "fixed", base: "base" }, "candidate", expect.any(AbortSignal));
+  expect(f.control.board().active[0]).toMatchObject({ paused: true, branchCiStatus: "green" });
+  expect(f.push).not.toHaveBeenCalled();
+});
 
 test("starts up to five turns per reload; ticks never scan or admit the sixth", async () => {
   const f = repository(6);
@@ -195,13 +309,13 @@ test("serializes approvals on one target, rechecks a moved base, and does not wa
   await f.start(2);
   await f.start(4);
   const approve = async (id: string) => {
-    const review = await f.control.review(id);
-    expect(await f.control.decide(id, review!.revision)).toBe(true);
-    return review!.revision;
+    const revision = f.control.board().active.find(run => run.id === id)?.approvalRevision;
+    expect(await f.control.decide(id, revision!)).toBe(true);
+    return revision!;
   };
   await approve("1");
   const stale = await approve("2");
-  await f.tick();
+  await f.tick(2);
   const pushing = f.tick();
   await vi.waitFor(() => expect(f.push).toHaveBeenCalledTimes(1));
   await f.tick();
@@ -214,7 +328,7 @@ test("serializes approvals on one target, rechecks a moved base, and does not wa
   await f.start();
   const checkingCi = f.tick();
   await vi.waitFor(() => expect(f.runs[1]?.step).toBe("merge"));
-  await f.tick(3);
+  await f.tick(4);
   expect(f.runs.slice(0, 3).map(run => run.step)).toEqual(["ci", "ci", "approval"]);
   expect(prompt).toHaveBeenCalledWith("4", expect.any(String), expect.any(AbortSignal));
   expect(await f.control.decide("2", stale)).toBe(false);
@@ -244,7 +358,7 @@ test("a busy pipeline stays in local checks across restart and never counts as a
   f.restart();
   await f.tick(2);
 
-  expect(f.control.board().active[0]).toMatchObject({ phase: "Approval" });
+  expect(f.control.board().active[0]).toMatchObject({ phase: "Branch CI" });
   expect(f.push).not.toHaveBeenCalled();
 });
 
@@ -279,7 +393,7 @@ test("retries PIC-33's saved pre-push handoff without another worker turn or pus
 
   expect(f.checked).toHaveBeenLastCalledWith("/work", { sha: "candidate", base: "base" }, expect.objectContaining({ id: "id" }), expect.any(AbortSignal));
   expect(prompt).toHaveBeenCalledTimes(1);
-  expect(f.control.board().active[0]).toMatchObject({ phase: "Approval" });
+  expect(f.control.board().active[0]).toMatchObject({ phase: "Branch CI" });
   expect(f.push).not.toHaveBeenCalled();
 });
 
@@ -297,7 +411,7 @@ test.each(["moved", "changed"] as const)("revalidates a saved candidate before r
   expect(f.push).not.toHaveBeenCalled();
 });
 
-test("repairs locally then waits across a restart for approval before any push", async () => {
+test("repairs locally then waits across a restart for approval before publishing to main", async () => {
   const f = fixture();
   f.checked.mockResolvedValueOnce({ ...passed, ok: false, detail: "unit failed", summary: { mode: "task", suites: [{ name: "unit", status: "failed" }] } });
   await f.start(12);
@@ -305,7 +419,7 @@ test("repairs locally then waits across a restart for approval before any push",
   expect(f.push).not.toHaveBeenCalled();
   expect(f.status()).toBe("review");
   expect(f.assignee()).toBe("human");
-  expect(f.control.board().active[0]).toMatchObject({ issue: "approval", phase: "Approval" });
+  expect(f.control.board().active[0]).toMatchObject({ issue: "approval", phase: "Approval", branchCiStatus: "green" });
   f.restart();
   await f.tick(3);
   expect(f.push).not.toHaveBeenCalled();
@@ -410,9 +524,9 @@ test.each([false, true])("a conflict preserves the last successful comparison ba
 test("an edited worktree cannot be approved and stops for inspection", async () => {
   const f = fixture();
   await f.start(8);
-  const review = await f.control.review("id");
-  f.inspect.mockResolvedValueOnce(null);
-  expect(await f.control.decide("id", review!.revision)).toBe(false);
+  const revision = f.control.board().active[0]?.approvalRevision;
+  f.candidateCurrent.mockResolvedValueOnce(false);
+  expect(await f.control.decide("id", revision!)).toBe(false);
   await f.tick(8);
   expect(f.checked).toHaveBeenCalledTimes(1);
   expect(f.push).not.toHaveBeenCalled();
@@ -422,9 +536,9 @@ test("an edited worktree cannot be approved and stops for inspection", async () 
 test("moving the Kaneo card cannot authorize a push", async () => {
   const f = fixture();
   await f.start(8);
-  const review = await f.control.review("id");
+  const revision = f.control.board().active[0]?.approvalRevision;
   f.setStatus("doing");
-  expect(await f.control.decide("id", review!.revision)).toBe(false);
+  expect(await f.control.decide("id", revision!)).toBe(false);
   await f.tick(8);
   expect(f.push).not.toHaveBeenCalled();
   expect(f.control.board().active[0]?.issue).toBe("review");
@@ -433,18 +547,17 @@ test("moving the Kaneo card cannot authorize a push", async () => {
 test("feedback reopens the existing session and requires another approval", async () => {
   const f = fixture();
   await f.start(8);
-  const review = await f.control.review("id");
   const runDuringFeedback = vi.fn();
   const original = f.ports.prompt;
-  const prompt = vi.fn(async (id: string, message: string, signal: AbortSignal) => {
+  const prompt = vi.fn(async (id: string, message: string, signal: AbortSignal, hidden?: boolean) => {
     runDuringFeedback(f.control.board().active[0]);
-    await original(id, message, signal);
+    await original(id, message, signal, hidden);
   });
   f.ports.prompt = prompt;
-  expect(await f.control.decide("id", review!.revision, "Check project boundaries.")).toBe(true);
+  expect(await f.control.answer("session", "/saved", "Check project boundaries.", vi.fn())).toBe(true);
   await f.tick(8);
-  expect(prompt).toHaveBeenCalledWith("session", expect.stringContaining("Check project boundaries."), expect.any(AbortSignal));
-  expect(runDuringFeedback).toHaveBeenCalledWith(expect.objectContaining({ phase: "Implementing", returnedFrom: "Approval" }));
+  expect(prompt).toHaveBeenCalledWith("session", expect.stringContaining("Check project boundaries."), expect.any(AbortSignal), true);
+  expect(runDuringFeedback).toHaveBeenCalledWith(expect.objectContaining({ phase: "Working", returnedFrom: "Approval" }));
   expect(f.control.board().active[0]?.returnedFrom).toBeUndefined();
   expect(f.checked).toHaveBeenCalledTimes(2);
   expect(f.push).not.toHaveBeenCalled();
@@ -484,9 +597,9 @@ test("red main CI repairs from the last successful local check and waits for gre
 test("a failed persisted approval never authorizes a push", async () => {
   const f = fixture();
   await f.start(8);
-  const review = await f.control.review("id");
+  const revision = f.control.board().active[0]?.approvalRevision;
   f.ports.save = async () => { if (f.runs[0]?.approval) throw new Error("storage offline"); };
-  await expect(f.control.decide("id", review!.revision)).rejects.toThrow("storage offline");
+  await expect(f.control.decide("id", revision!)).rejects.toThrow("storage offline");
   await f.tick(12);
   expect(f.push).not.toHaveBeenCalled();
   expect(f.control.board().status).toBe("unavailable");
@@ -508,7 +621,7 @@ test("a question accepts one exact reply while the turn is still running, then r
       expect(f.control.board().active[0]).toMatchObject({ replyQueued: true });
       expect(record).toHaveBeenCalledExactlyOnceWith(reply);
     } else {
-      expect(f.control.board().active[0]).toMatchObject({ phase: "Implementing", returnedFrom: "CI on main" });
+      expect(f.control.board().active[0]).toMatchObject({ phase: "Working", returnedFrom: "CI on main" });
       expect(f.control.board().active[0]?.replyQueued).toBeUndefined();
       expect(await f.control.answer(id, "/saved", "Steer the active turn", record)).toBe(false);
       await f.control.report(id, { kind: "ready" });
@@ -667,7 +780,7 @@ test("cancelling an in-flight push waits for remote confirmation without polling
   const f = fixture();
   await f.start(5);
   await f.approve();
-  await f.tick();
+  await f.tick(2);
   const started = resultGate<void>();
   const pushed = resultGate<"accepted">();
   f.push.mockImplementationOnce(async () => { started.resolve(); return pushed.promise; });

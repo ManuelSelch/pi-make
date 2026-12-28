@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { canonicalGitHubRemote, homePaths, selectCiWorkflow, type HomeSetup } from "../config.js";
+import { canonicalGitHubRemote, homePaths, selectCiWorkflow, selectFactoryCiWorkflow, type HomeSetup } from "../config.js";
 
 test("persists multiple repository bindings and rejects a duplicate target or task project", async () => {
   const directory = await mkdtemp(join(tmpdir(), "factory-registry-"));
@@ -52,6 +52,8 @@ test("identifies one actual push workflow for the default branch without guessin
   const relevant = { path: ".github/workflows/tests.yml", source: "on:\n  push:\n    branches: [main]\n  pull_request:" };
   const skipped = { path: ".github/workflows/other.yml", source: "on:\n  push:\n    branches: [dev]" };
   expect(selectCiWorkflow([relevant, skipped], "main")).toBe("tests.yml");
+  expect(() => selectFactoryCiWorkflow([relevant], "main")).toThrow(/feature branch/);
+  expect(selectFactoryCiWorkflow([{ ...relevant, source: "on:\n  push:\n    branches: [main, 'software-factory/**']" }], "main")).toBe("tests.yml");
   expect(() => selectCiWorkflow([relevant, { ...relevant, path: ".github/workflows/ci.yml" }], "main"))
     .toThrow(expect.objectContaining({ kind: "ambiguous-workflow", branch: "main" }));
   expect(() => selectCiWorkflow([skipped], "main"))

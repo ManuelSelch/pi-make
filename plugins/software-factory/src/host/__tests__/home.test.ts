@@ -17,7 +17,7 @@ vi.mock("../config.js", async importOriginal => ({
 vi.mock("../commands.js", () => ({
   createCommands: ({ repository }: { repository: string }) => ({
     inRepository: (path: string) => Promise.resolve(path === repository),
-    inspect: () => Promise.resolve("+ reviewed patch"),
+    candidateCurrent: () => Promise.resolve(true),
   }),
 }));
 
@@ -40,8 +40,10 @@ test("Home isolates same-ID runs and retains other repositories when a binding i
       const { config, binding } = await paths.runtime(setup);
       const store = await openStore(config.stateFile, binding);
       const revision = randomUUID();
+      const sha = marker.repeat(40);
       store.runs.push({ id, title: name, ticket: `${name}-1`, since: 0, attempts: 0, step: done ? "done" : "approval", archivePending: done ? true : undefined, issue: done ? undefined : "approval", reviewId: revision,
-        sessionId: `session-${name}`, sessionPath: join(directory, `${name}.jsonl`), worktree: join(directory, `work-${name}`), reviewerOwns: true, candidate: { sha: marker.repeat(40), base: "a".repeat(40) } });
+        sessionId: `session-${name}`, sessionPath: join(directory, `${name}.jsonl`), worktree: join(directory, `work-${name}`), reviewerOwns: true, candidate: { sha, base: "a".repeat(40) },
+        branchCheck: { branch: `software-factory/${name}`, sha, started: 0, status: "green" } });
       await store.save();
       return { setup, revision, repositoryId: repositoryId(repository) };
     }
@@ -98,12 +100,15 @@ test("Home isolates same-ID runs and retains other repositories when a binding i
     expect(await rpc["session-run"]({ sessionId: "session-beta" })).toBeNull();
     expect(await rpc["session-run"]({ sessionId: "session-alpha" })).toMatchObject({ status: "ready", run: { title: "alpha" } });
     expect(await rpc["session-run"]({ sessionId: "reopened-alpha" })).toMatchObject({ status: "ready", run: { title: "alpha" } });
-    expect(await rpc.review({ id, repositoryId: alpha.repositoryId })).toMatchObject({ sha: "b".repeat(40) });
-    expect(await rpc.review({ id, repositoryId: beta.repositoryId })).toMatchObject({ sha: "c".repeat(40) });
-    expect(await rpc.review({ id, repositoryId: gamma.repositoryId })).toBeNull();
+    expect(home.repositories[0]?.board.active[0]).toMatchObject({ featureBranch: "software-factory/alpha", approvalRevision: alpha.revision });
+    expect(home.repositories[1]?.board.active[0]).toMatchObject({ featureBranch: "software-factory/beta", approvalRevision: beta.revision });
+    expect(await rpc.approve({ id, repositoryId: gamma.repositoryId, revision: gamma.revision })).toBe(false);
     expect(await rpc.approve({ id, repositoryId: alpha.repositoryId, revision: beta.revision })).toBe(false);
+    expect(await rpc["pause-run"]({ id, repositoryId: alpha.repositoryId, paused: true })).toBe(true);
     expect(await rpc.approve({ id, repositoryId: alpha.repositoryId, revision: alpha.revision })).toBe(true);
-    expect((await rpc["home-board"]({})).repositories[1]?.board.active[0]?.issue).toBe("approval");
+    const afterApproval = (await rpc["home-board"]({})).repositories;
+    expect(afterApproval[0]?.board.active[0]).toMatchObject({ approved: true, paused: true });
+    expect(afterApproval[1]?.board.active[0]).toMatchObject({ issue: "approval", approvalRevision: beta.revision });
     getSession.mockClear();
 
     const add = { repositoryId: delta.repositoryId, account: "worker" };
