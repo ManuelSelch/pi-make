@@ -36,15 +36,23 @@ test("approval is available only through the revision-bound candidate review", a
   const review = vi.fn(async () => ({ id: run.id, ticket: run.ticket, revision, sha: "a".repeat(40), base: "b".repeat(40), target: "main", patch: "+ change" }));
   const approve = vi.fn(async () => true);
   render(sessionView({ ...run, phase: "Approval", issue: "approval" }, hostWith({ review, approve })));
-  expect(screen.queryByRole("button", { name: "Approve push" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Approve run" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Review candidate" }));
-  const modal = within(screen.getByRole("dialog", { name: "Review before push" }));
+  const modal = within(screen.getByRole("dialog", { name: "Review Factory Run" }));
   expect(await modal.findByText("+ change")).toBeDefined();
   expect(review).toHaveBeenCalledWith({ sessionId: "pi-session", id: run.id });
   expect(approve).not.toHaveBeenCalled();
-  fireEvent.click(modal.getByRole("button", { name: "Approve push" }));
+  fireEvent.click(modal.getByRole("button", { name: "Approve run" }));
   expect(approve).toHaveBeenCalledWith({ sessionId: "pi-session", id: run.id, revision });
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+test("the owning transcript shows paused recovery and separates approval from verification", () => {
+  render(sessionView({ ...run, issue: "paused", approved: true, localVerification: "reused" }));
+  expect(screen.getByText(/Paused — continue in session/)).toBeDefined();
+  expect(screen.getByText("Run approved")).toBeDefined();
+  expect(screen.getByText("Local checks reused from an earlier base")).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Review candidate" })).toBeNull();
 });
 
 test("a saved pre-push check handoff offers retry, not push approval", async () => {

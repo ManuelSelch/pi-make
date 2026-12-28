@@ -1,0 +1,11 @@
+body { margin: 0; color: #242424; background: #f6f6f6; font: 14px -apple-system, BlinkMacSystemFont, sans-serif; }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, 360px); min-height: 100dvh; }
+.plugins, .review { padding: 28px 24px; }
+.review { background: white; border-left: 1px solid #dedede; }
+.plugin-row + .plugin-row { border-top: 1px solid #dedede; margin-top: 18px; padding-top: 16px; }
+h1 { margin: 0 0 24px; font-size: 19px; }
+h2 { margin: 0 0 8px; font-size: 15px; }
+h3 { margin: 0; font-size: 14px; }
+p { margin: 8px 0 12px; color: #555; }
+.batch { margin-top: 16px; padding: 12px; background: #f5f5f5; border-radius: 6px; }
+@media (max-width: 580px) { .workspace { grid-template-columns: 1fr; align-content: start; } .review { border-left: 0; border-top: 1px solid #dedede; } }

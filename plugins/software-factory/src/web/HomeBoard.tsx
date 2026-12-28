@@ -4,14 +4,14 @@ import { useId, useState, type ReactNode } from "react";
 import type { Board, HomeBoard as Snapshot } from "../contract.js";
 import { FactoryMap, returnLabels, runStation, stations, type Station } from "./FactoryMap.js";
 import { homeStyles } from "./home-styles.js";
-import { CancellationStatus, RunMenu, useRetryChecks, type SessionLink } from "./RunActions.js";
+import { CancellationStatus, RunEvidence, RunMenu, useRetryChecks, type SessionLink } from "./RunActions.js";
 
 export type HomeRepo = Snapshot["repositories"][number];
 export type HomeRun = Board["active"][number];
 const statuses = ["All statuses", "Needs attention", "In progress", "Queued"] as const;
 const [allStatuses, attention, progress, queuedStatus] = statuses;
 const allRepos = "all";
-const needsAttention = (run: HomeRun) => run.issue === "approval" || run.issue === "question" || run.issue === "review";
+const needsAttention = (run: HomeRun) => run.issue === "approval" || run.issue === "question" || run.issue === "paused" || run.issue === "review";
 const hasSession = (run: SessionLink) => !!(run.sessionId || run.sessionPath);
 
 type Actions = {
@@ -33,11 +33,12 @@ function RunRow({ repo, run, actions, pinned, pin }: { repo: HomeRepo; run: Home
   const sessionAvailable = canOpenSession(run);
   const { retry, retrying, retryFailed } = useRetryChecks(() => retryChecks(repo, run));
   const ready = repo.board.status === "ready";
-  const issue = run.replyQueued ? "Reply queued" : run.issue === "question" ? "Question" : run.issue === "approval" ? "Needs approval" : run.issue === "review" ? run.canRetryChecks ? "Checks blocked" : "Needs review" : undefined;
+  const issue = run.replyQueued ? "Reply queued" : run.issue === "question" ? "Question" : run.issue === "paused" ? "Paused — continue in session" : run.issue === "approval" ? "Needs approval" : run.issue === "review" ? run.canRetryChecks ? "Checks blocked" : "Needs review" : undefined;
   return <article className="sf-home-list-row" aria-label={`${repo.repository} ${run.ticket}`}>
     <div>
       <RunLabel repository={repo.repository} run={run} stage={runStation(run)}/>
       {issue && <Text size="xs" c="dimmed" role={run.replyQueued ? "status" : undefined}>{issue}</Text>}
+      <RunEvidence run={run}/>
       <CancellationStatus run={run}/>
       {retryFailed && <Text size="xs" c="orange" role="status">Could not queue local checks.</Text>}
       {run.returnedFrom && <Text size="xs" c="dimmed">{returnLabels[run.returnedFrom]}</Text>}

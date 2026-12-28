@@ -46,7 +46,7 @@ export function Approval({ host, scope, repository, id, close, refresh }: { host
     } catch { setReview(null); }
     finally { setBusy(false); }
   }
-  return <Modal opened centered size="lg" title="Review before push" onClose={close}>
+  return <Modal opened centered size="lg" title="Review Factory Run" onClose={close}>
     {review === undefined ? <Loader size="sm" aria-label="Loading candidate"/> : !review ?
       <Alert color="orange" title="Candidate no longer available">No push was approved here. Check Factory on Home for the current candidate.</Alert> :
       <Stack gap="sm">
@@ -56,11 +56,12 @@ export function Approval({ host, scope, repository, id, close, refresh }: { host
           <Text size="xs" ff="monospace" title={review.base}>Base {review.base.slice(0, 10)}</Text>
           <Group gap={4} c="teal"><IconCheck size={14}/><Text size="xs">Local checks passed</Text></Group>
         </Group>
+        <Text size="sm">Approve this run once. Same-scope updates can be published after verification without another approval.</Text>
         <Patch patch={review.patch}/>
         {requestChanges ? <form onSubmit={event => { event.preventDefault(); void submit(false); }}>
           <Textarea label="Feedback for the agent" value={feedback} onChange={event => setFeedback(event.currentTarget.value)} maxLength={10000} autosize minRows={2}/>
           <Group justify="end" mt="sm"><Button variant="default" disabled={busy} onClick={() => setRequestChanges(false)}>Back</Button><Button type="submit" disabled={!feedback.trim()} loading={busy}>Send feedback</Button></Group>
-        </form> : <Group justify="end" gap="xs"><Button variant="default" disabled={busy} onClick={() => setRequestChanges(true)}>Request changes</Button><Button loading={busy} onClick={() => { void submit(true); }}>Approve push</Button></Group>}
+        </form> : <Group justify="end" gap="xs"><Button variant="default" disabled={busy} onClick={() => setRequestChanges(true)}>Request changes</Button><Button loading={busy} onClick={() => { void submit(true); }}>Approve run</Button></Group>}
       </Stack>}
   </Modal>;
 }

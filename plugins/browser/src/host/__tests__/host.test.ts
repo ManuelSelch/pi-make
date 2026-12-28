@@ -116,7 +116,7 @@ it("opens multiple mockup URLs on the same owned process and removes all its tab
 
   const tabs = (await fixture.rpc.list({ sessionId: "one" })).previews;
   expect(tabs.map(tab => tab.name)).toEqual(["Overview", "Compact"]);
-  expect(await readFile(join(project, "starts"), "utf8")).toBe("start");
+  await vi.waitFor(async () => expect(await readFile(join(project, "starts"), "utf8")).toBe("start"), { timeout: 3000 });
 
   expect(await fixture.rpc.stop({ sessionId: "one", id: tabs[1]!.id })).toBe(true);
   expect(await fixture.rpc.list({ sessionId: "one" })).toEqual(empty);
@@ -166,7 +166,7 @@ it("cleans up real processes on session end and plugin teardown with no replay",
 
   await fixture.dispose();
   expect(fixture.unsubscribe).toHaveBeenCalledOnce();
-  expect(() => process.kill(second, 0)).toThrow(/ESRCH/);
+  await vi.waitFor(() => expect(() => process.kill(second, 0)).toThrow(/ESRCH/), { timeout: 3000 });
   fixture = setup();
   expect(await fixture.rpc.list({ sessionId: "two" })).toEqual(empty);
 });

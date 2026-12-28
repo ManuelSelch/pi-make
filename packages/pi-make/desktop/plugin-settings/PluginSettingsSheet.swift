@@ -1,113 +1,167 @@
 import AppKit
 
-@MainActor struct PluginSettingsSheet {
-    let window: NSWindow
-    let store: PluginSettingsStore
+@MainActor final class PluginSettingsSheet: NSObject {
+    let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+    let closeButton = NSButton()
+    let saveButton = NSButton(title: "Save", target: nil, action: nil)
+    let removeButton = NSButton(title: "Remove configuration", target: nil, action: nil)
+    let confirmRemovalButton = NSButton(title: "Remove configuration", target: nil, action: nil)
+    let feedback = NSTextField(wrappingLabelWithString: "")
+    private(set) var edits: [(String, NSControl)] = []
 
-    static func form(_ schema: PluginSettingsSchema, saved: PluginSettingsSchema.Values?)
-        -> (alert: NSAlert, edits: [(String, NSControl)], feedback: NSTextField) {
-        let alert = NSAlert()
-        alert.messageText = "\(schema.name) settings"
-        alert.addButton(withTitle: "Save")
-        alert.addButton(withTitle: "Cancel")
-        if saved != nil { alert.addButton(withTitle: "Remove Configuration…") }
-        var edits: [(String, NSControl)] = []
-        let fields = NSStackView()
+    private let schema: PluginSettingsSchema
+    private let store: PluginSettingsStore
+    private let stack = NSStackView()
+    private let fields = NSStackView()
+    private let title = NSTextField(labelWithString: "")
+    private let removalMessage = NSTextField(wrappingLabelWithString: "This removes the saved settings and API key. Reload the plugin to apply the change.")
+    private let width: CGFloat = 340
+
+    init(schema: PluginSettingsSchema, store: PluginSettingsStore, saved: PluginSettingsSchema.Values?) {
+        self.schema = schema
+        self.store = store
+        super.init()
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.isReleasedWhenClosed = false
+        let content = NSView()
+        panel.contentView = content
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 20),
+            stack.topAnchor.constraint(equalTo: content.topAnchor, constant: 18),
+            stack.widthAnchor.constraint(equalToConstant: width),
+        ])
+
+        title.font = .systemFont(ofSize: 16, weight: .semibold)
+        closeButton.title = ""
+        closeButton.image = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close")
+        closeButton.imagePosition = .imageOnly
+        closeButton.isBordered = false
+        closeButton.contentTintColor = .secondaryLabelColor
+        closeButton.keyEquivalent = "\u{1b}"
+        closeButton.setAccessibilityLabel("Close")
+        closeButton.widthAnchor.constraint(equalToConstant: 24).isActive = true
+        closeButton.heightAnchor.constraint(equalToConstant: 24).isActive = true
+        bind(closeButton, to: #selector(close))
+        let header = NSStackView(views: [title, NSView(), closeButton])
+        header.alignment = .centerY
+        addFullWidth(header, to: stack)
+
         fields.orientation = .vertical
         fields.alignment = .leading
         fields.spacing = 12
-        fields.edgeInsets = NSEdgeInsets(top: 4, left: 0, bottom: 8, right: 0)
-        let formWidth: CGFloat = 330
-        for field in schema.settings {
-            if field.type == .boolean {
-                let checkbox = NSButton(checkboxWithTitle: field.label, target: nil, action: nil)
-                checkbox.state = saved?[field.id]?.checked == true ? .on : .off
-                fields.addArrangedSubview(checkbox)
-                edits.append((field.id, checkbox))
-                continue
-            }
-            let label = NSTextField(labelWithString: field.label)
-            let input: NSTextField = field.type == .secret ? NSSecureTextField() : NSTextField()
-            input.isEditable = true
-            input.isSelectable = true
-            input.isBezeled = true
-            input.bezelStyle = .roundedBezel
-            input.drawsBackground = true
-            input.setAccessibilityLabel(field.label)
-            if field.type == .secret, saved != nil { input.placeholderString = "Leave blank to keep saved value" }
-            if field.type != .secret { input.stringValue = saved?[field.id]?.text ?? "" }
-            fields.addArrangedSubview(label)
-            fields.addArrangedSubview(input)
-            fields.setCustomSpacing(4, after: label)
-            input.widthAnchor.constraint(equalToConstant: formWidth).isActive = true
-            edits.append((field.id, input))
-        }
-        if schema.settings.contains(where: { $0.type == .secret }) {
-            let note = NSTextField(labelWithString: "Secrets are stored in macOS Keychain.")
-            note.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-            note.textColor = .secondaryLabelColor
-            fields.addArrangedSubview(note)
-        }
-        let feedback = NSTextField(wrappingLabelWithString: "")
+        for field in schema.settings { addField(field, saved: saved) }
+        addFullWidth(fields, to: stack)
+        removalMessage.preferredMaxLayoutWidth = width
+        addFullWidth(removalMessage, to: stack)
         feedback.textColor = .systemRed
-        feedback.preferredMaxLayoutWidth = formWidth
+        feedback.preferredMaxLayoutWidth = width
+        addFullWidth(feedback, to: stack)
         feedback.isHidden = true
-        fields.addArrangedSubview(feedback)
-        feedback.widthAnchor.constraint(equalToConstant: formWidth).isActive = true
-        alert.accessoryView = fields
-        alert.window.initialFirstResponder = edits.first?.1
-        return (alert, edits, feedback)
+
+        removeButton.isBordered = false
+        removeButton.contentTintColor = .systemRed
+        bind(removeButton, to: #selector(confirmRemoval))
+        removeButton.isHidden = saved == nil
+        saveButton.bezelStyle = .rounded
+        saveButton.keyEquivalent = "\r"
+        bind(saveButton, to: #selector(save))
+        confirmRemovalButton.bezelStyle = .rounded
+        confirmRemovalButton.contentTintColor = .systemRed
+        bind(confirmRemovalButton, to: #selector(remove))
+        let actions = NSStackView(views: [removeButton, NSView(), saveButton, confirmRemovalButton])
+        actions.spacing = 8
+        addFullWidth(actions, to: stack)
+        showConfirmation(false)
+        panel.initialFirstResponder = edits.first?.1 ?? closeButton
     }
 
-    func edit(_ schema: PluginSettingsSchema) async {
-        let saved = store.publicValues(schema.id)
-        let (alert, edits, feedback) = Self.form(schema, saved: saved)
-        while true {
-            let response = await present(alert)
-            do {
-                switch response {
-                case .alertFirstButtonReturn:
-                    let input = Dictionary(uniqueKeysWithValues: edits.compactMap { id, control -> (String, PluginSettingValue)? in
-                        if let text = control as? NSTextField { return (id, .text(text.stringValue)) }
-                        if let checkbox = control as? NSButton { return (id, .boolean(checkbox.state == .on)) }
-                        return nil
-                    })
-                    try store.save(schema, input: input)
-                    return
-                case .alertThirdButtonReturn where saved != nil:
-                    let remove = NSAlert()
-                    remove.messageText = "Remove \(schema.name) configuration?"
-                    remove.informativeText = "This removes the saved settings and Keychain entry. Reload this plugin to apply the change."
-                    remove.addButton(withTitle: "Cancel")
-                    remove.addButton(withTitle: "Remove Configuration")
-                    if await present(remove) == .alertSecondButtonReturn {
-                        try store.remove(schema)
-                        return
-                    }
-                default: return
-                }
-            } catch let failure as PluginSettingsError {
-                feedback.stringValue = failure.message
-                feedback.isHidden = false
-            } catch {
-                feedback.stringValue = "Could not save plugin settings."
-                feedback.isHidden = false
-            }
+    func present(in window: NSWindow) async {
+        await withCheckedContinuation { completed in
+            window.beginSheet(panel) { _ in completed.resume() }
+        }
+        panel.orderOut(nil)
+    }
+
+    private func addField(_ field: PluginSettingsSchema.Field, saved: PluginSettingsSchema.Values?) {
+        if field.type == .boolean {
+            let checkbox = NSButton(checkboxWithTitle: field.label, target: nil, action: nil)
+            checkbox.state = saved?[field.id]?.checked == true ? .on : .off
+            fields.addArrangedSubview(checkbox)
+            edits.append((field.id, checkbox))
+            return
+        }
+        let label = NSTextField(labelWithString: field.label)
+        label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        let input: NSTextField = field.type == .secret ? NSSecureTextField() : NSTextField()
+        input.isEditable = true
+        input.isSelectable = true
+        input.isBezeled = true
+        input.bezelStyle = .roundedBezel
+        input.setAccessibilityLabel(field.label)
+        if field.type == .secret {
+            if saved != nil { input.placeholderString = "Leave blank to keep saved value" }
+        } else {
+            input.stringValue = saved?[field.id]?.text ?? ""
+        }
+        fields.addArrangedSubview(label)
+        fields.setCustomSpacing(4, after: label)
+        addFullWidth(input, to: fields)
+        edits.append((field.id, input))
+    }
+
+    private func addFullWidth(_ view: NSView, to parent: NSStackView) {
+        parent.addArrangedSubview(view)
+        view.widthAnchor.constraint(equalToConstant: width).isActive = true
+    }
+
+    private func bind(_ button: NSButton, to action: Selector) {
+        button.target = self
+        button.action = action
+    }
+
+    private func showConfirmation(_ visible: Bool) {
+        panel.title = visible ? "Remove \(schema.name) configuration?" : "Configure \(schema.name)"
+        title.stringValue = panel.title
+        fields.isHidden = visible
+        removalMessage.isHidden = !visible
+        if visible { removeButton.isHidden = true }
+        saveButton.isHidden = visible
+        confirmRemovalButton.isHidden = !visible
+        feedback.isHidden = true
+        layout()
+    }
+
+    private func layout() {
+        panel.setContentSize(NSSize(width: width + 40, height: stack.fittingSize.height + 36))
+        panel.contentView?.layoutSubtreeIfNeeded()
+    }
+
+    private func apply(_ update: () throws -> Void) {
+        do {
+            try update()
+            close()
+        } catch {
+            feedback.stringValue = (error as? PluginSettingsError)?.message ?? "Could not save plugin settings."
+            feedback.isHidden = false
+            layout()
         }
     }
 
-    static func layout(_ alert: NSAlert) {
-        if let fields = alert.accessoryView {
-            // NSAlert reserves the accessory's frame, not its Auto Layout fitting size.
-            fields.setFrameSize(fields.fittingSize)
-        }
-        alert.layout()
-    }
-
-    private func present(_ alert: NSAlert) async -> NSApplication.ModalResponse {
-        Self.layout(alert)
-        return await withCheckedContinuation { completed in
-            alert.beginSheetModal(for: window) { response in completed.resume(returning: response) }
-        }
+    @objc private func close() { panel.sheetParent?.endSheet(panel) }
+    @objc private func confirmRemoval() { showConfirmation(true); panel.makeFirstResponder(closeButton) }
+    @objc private func remove() { apply { try store.remove(schema) } }
+    @objc private func save() {
+        let input = Dictionary(uniqueKeysWithValues: edits.compactMap { id, control -> (String, PluginSettingValue)? in
+            if let text = control as? NSTextField { return (id, .text(text.stringValue)) }
+            if let checkbox = control as? NSButton { return (id, .boolean(checkbox.state == .on)) }
+            return nil
+        })
+        apply { try store.save(schema, input: input) }
     }
 }

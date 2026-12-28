@@ -2,19 +2,20 @@ import { defineRemoteContract } from "@manuelselch/pi-sdk/plugins";
 import { z } from "zod";
 
 export const task = z.object({ id: z.string(), ticket: z.string(), title: z.string() });
+const runEvidence = { approved: z.boolean().optional(), localVerification: z.enum(["executed", "reused"]).optional() };
 export const phases = ["Queued", "Implementing", "Merge", "Local checks", "Approval", "Push", "CI on main", "Done"] as const;
 export const boardSchema = z.object({
   status: z.enum(["unconfigured", "other-repo", "ready", "unavailable"]),
   branch: z.string(),
   active: z.array(task.extend({
-    phase: z.enum(phases), since: z.number(), issue: z.enum(["local", "ci", "merge", "question", "approval", "review"]).optional(),
+    ...runEvidence, phase: z.enum(phases), since: z.number(), issue: z.enum(["local", "ci", "merge", "question", "paused", "approval", "review"]).optional(),
     returnedFrom: z.enum(["Merge", "Local checks", "Approval", "CI on main"]).optional(),
     replyQueued: z.boolean().optional(), cancelling: z.boolean().optional(), confirmingPush: z.boolean().optional(), canRetryChecks: z.boolean().optional(),
     reason: z.string().max(800).optional(), sessionId: z.string().optional(), sessionPath: z.string().optional(), ciUrl: z.string().url().optional(),
   })),
   queue: z.array(task),
   recent: z.array(task.extend({
-    outcome: z.enum(["done", "cancelled"]), since: z.number(), ciUrl: z.string().url().optional(),
+    ...runEvidence, outcome: z.enum(["done", "cancelled"]), since: z.number(), ciUrl: z.string().url().optional(),
     sessionId: z.string().optional(), sessionPath: z.string().optional(), canRestart: z.boolean().optional(),
     pushOutcome: z.enum(["published", "not-published"]).optional(),
   })),
@@ -26,7 +27,11 @@ const repositoryBoard = z.object({ repositoryId: z.string().min(1), repository: 
 const homeBoard = z.object({ status: z.enum(["ready", "unavailable"]), repositories: z.array(repositoryBoard) });
 export type HomeBoard = z.infer<typeof homeBoard>;
 const selection = z.object({
-  kind: z.enum(["ready", "needs-mapping", "unavailable", "in-use", "conflict"]),
+  kind: z.enum([
+    "ready", "needs-mapping", "unavailable", "in-use", "conflict", "kaneo-unavailable", "account-unavailable",
+    "invalid-checkout", "invalid-origin", "origin-unreachable", "default-branch-unavailable",
+    "missing-workflow", "ambiguous-workflow", "unsupported-workflow", "pipeline-unavailable", "save-failed",
+  ]),
   repository: z.string().optional(), project: z.string().optional(), branch: z.string().optional(), account: z.string().optional(),
   accounts: z.array(z.object({ id: z.string(), name: z.string() })),
 });
@@ -49,7 +54,7 @@ const actionInput = <T extends z.ZodRawShape>(shape: T) => z.union([session.exte
 const run = { id: z.string().min(1) };
 const candidate = { ...run, revision: z.string().uuid() };
 export const factoryContract = defineRemoteContract({
-  id: "software-factory", version: 6,
+  id: "software-factory", version: 8,
   methods: {
     board: { input: session, output: boardSchema },
     "session-run": { input: session, output: sessionRun.nullable() },

@@ -5,7 +5,7 @@ import type { PluginUIHost } from "@manuelselch/pi-sdk/plugins";
 import { factoryContract, type SessionRun } from "../contract.js";
 import { Approval } from "./Approval.js";
 import { runStation } from "./FactoryMap.js";
-import { CancellationStatus, RunMenu, useRetryChecks } from "./RunActions.js";
+import { CancellationStatus, RunEvidence, RunMenu, useRetryChecks } from "./RunActions.js";
 
 export function FactorySessionRun({ snapshot, host, sessionId, refresh }: { snapshot: SessionRun; host: PluginUIHost; sessionId: string; refresh(): void }) {
   const { run, status } = snapshot;
@@ -29,8 +29,10 @@ export function FactorySessionRun({ snapshot, host, sessionId, refresh }: { snap
         }}/>}
       </Group>
       <CancellationStatus run={run}/>
+      <RunEvidence run={run}/>
       {!ready ? <Text size="sm" c="dimmed">Factory is unavailable.</Text> : run.replyQueued ? <Text size="sm" role="status">Reply queued</Text>
         : run.issue === "approval" ? <Text size="sm">Local checks passed. The candidate is ready to review before push.</Text>
+        : run.issue === "paused" ? <Text size="sm">Paused — continue in session. Send a message to resume this run.</Text>
         : run.issue === "question" ? <Text size="sm">The agent is waiting for your reply.</Text>
         : run.reason && <Text size="sm" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{run.reason}</Text>}
       {canReview && <Button size="compact-sm" w="fit-content" leftSection={<IconFileCheck size={16}/>} onClick={() => setReview(true)}>Review candidate</Button>}

@@ -52,7 +52,9 @@ import WebKit
                 }
                 self.editingPlugin = true
                 defer { self.editingPlugin = false }
-                await PluginSettingsSheet(window: self.window, store: runtime.pluginSettings).edit(schema)
+                let sheet = PluginSettingsSheet(schema: schema, store: runtime.pluginSettings,
+                                                saved: runtime.pluginSettings.publicValues(id))
+                await sheet.present(in: self.window)
                 return try await runtime.settingsStatus()
             }, reload: { [weak self] id, rebuild in
                 guard let self, !self.hasSheet, !runtime.lifecycleBusy, try await runtime.connection() == .managed,

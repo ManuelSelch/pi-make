@@ -5,11 +5,28 @@ import type { PluginUIHost } from "@manuelselch/pi-sdk/plugins";
 import { factoryContract, type RepositorySettings, type Selection } from "../contract.js";
 
 const messages = {
-  "needs-mapping": "Map a repository to a Kaneo project in Tasks first.",
-  "unavailable": "Could not verify the Home setup. Check Kaneo, the GitHub origin and its push workflow, and the installed Pi pipeline.",
-  "in-use": "Factory setup is busy or this repository still has work in progress.",
-  "conflict": "Use a distinct GitHub repository and Kaneo project for each Factory repository.",
+  "needs-mapping": "Map this repo in Tasks first.",
+  "unavailable": "Factory setup unavailable. Reopen settings to retry.",
+  "in-use": "Factory is busy. Try again when it's idle.",
+  "conflict": "Choose a different GitHub repo and Kaneo project.",
+  "kaneo-unavailable": "Kaneo check failed. Verify access and workflow columns.",
+  "account-unavailable": "Worker unavailable. Reopen setup and choose another.",
+  "invalid-checkout": "Check the primary checkout on Home.",
+  "invalid-origin": "Use the same GitHub origin for fetch and push.",
+  "origin-unreachable": "Can't read GitHub origin. Check Home's Git access.",
+  "default-branch-unavailable": "No default branch found. Check GitHub.",
+  "missing-workflow": (branch: string) => `Add a GitHub Actions push workflow on ${branch}.`,
+  "ambiguous-workflow": (branch: string) => `Keep only one push workflow for ${branch}.`,
+  "unsupported-workflow": (branch: string) => `Check push workflow YAML and filters on ${branch}.`,
+  "pipeline-unavailable": "Install the Pi pipeline extension on Home.",
+  "save-failed": "Save failed. Check Home's disk space and permissions.",
 };
+
+function setupMessage(result: Selection) {
+  if (result.kind === "ready") return "";
+  const message = messages[result.kind];
+  return typeof message === "function" ? message(result.branch ? `\u201c${result.branch}\u201d` : "the default branch") : message;
+}
 
 type Editor = { kind: "add" | "edit"; repositoryId?: string };
 type Request = PluginUIHost["request"];
@@ -35,19 +52,19 @@ function RepositoryForm({ request, repositoryId, cancel, saved, setSaving }: { r
     try {
       const result = await request(client => client.plugin(factoryContract).configure({ repositoryId, account }));
       if (result.kind === "ready") saved();
-      else setError(messages[result.kind]);
-    } catch { setError("Could not save the Factory account."); }
+      else setError(setupMessage(result));
+    } catch { setError("Save unconfirmed. Check the repository list."); }
     finally { setBusy(false); setSaving(false); }
   }
   return <form onSubmit={event => { event.preventDefault(); void save(); }}><Stack gap="sm">
-    {!selection ? <Loader size="sm" aria-label="Checking repository"/> : selection.kind !== "ready" ? <Alert color="orange">{messages[selection.kind]}</Alert> : <>
+    {!selection ? <Loader size="sm" aria-label="Checking repository"/> : selection.kind !== "ready" ? <Alert color="orange" role="alert">{setupMessage(selection)}</Alert> : <>
       <Group gap={6} c="dimmed"><IconGitBranch size={15} aria-hidden/><Text size="sm">{selection.repository} → <code>{selection.branch}</code></Text></Group>
       <Text size="xs" c="dimmed">Kaneo project: {selection.project}</Text>
       <Select label="Kaneo account" placeholder="Choose the worker account" value={account} onChange={setAccount} searchable disabled={busy}
         data={selection.accounts.map(item => ({ value: item.id, label: item.name }))}/>
-      {!selection.accounts.length && <Text size="sm" c="dimmed">No worker accounts are available in this Kaneo workspace.</Text>}
+      {!selection.accounts.length && <Text size="sm" c="dimmed">No Kaneo workers available.</Text>}
     </>}
-    {error && <Alert color="red">{error}</Alert>}
+    {error && <Alert color="red" role="alert">{error}</Alert>}
     <Group justify="end" gap="xs"><Button variant="default" onClick={cancel} disabled={busy}>Cancel</Button>
       <Button type="submit" loading={busy} disabled={selection?.kind !== "ready" || !account || account === selection.account}>Save</Button></Group>
   </Stack></form>;
@@ -123,7 +140,7 @@ export function FactorySettings({ host }: { host: PluginUIHost }) {
     {editor?.kind === "add" && <>
       <Select label="Mapped repository" placeholder="Choose a repository" data={snapshot.mapped.map(repo => ({ value: repo.repositoryId, label: repo.label }))}
         value={editor.repositoryId ?? null} onChange={repositoryId => setEditor({ kind: "add", repositoryId: repositoryId ?? undefined })} searchable disabled={saving || !snapshot.mapped.length}/>
-      {!snapshot.mapped.length && <Alert color="orange">{!snapshot.mappingsAvailable ? "Could not load mapped repositories from Tasks." : snapshot.configured.length ? "No other mapped repositories." : messages["needs-mapping"]}</Alert>}
+      {!snapshot.mapped.length && <Alert color="orange">{!snapshot.mappingsAvailable ? "Couldn't load Tasks mappings." : snapshot.configured.length ? "No other mapped repositories." : messages["needs-mapping"]}</Alert>}
       {!editor.repositoryId && <Group justify="end"><Button variant="default" onClick={() => setEditor(undefined)}>Cancel</Button></Group>}
     </>}
     {editor?.repositoryId && <RepositoryForm key={editor.repositoryId} request={request} repositoryId={editor.repositoryId} setSaving={setSaving} cancel={() => setEditor(undefined)} saved={() => { setEditor(undefined); refresh(); }}/>}

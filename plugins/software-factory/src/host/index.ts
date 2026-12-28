@@ -5,7 +5,7 @@ import { kaneoFactoryContract } from "@manuelselch/pi-plugin-kaneo/host";
 import { Type } from "typebox";
 import { factoryContract, type Board, type RepositorySettings, type RunScope, type Selection } from "../contract.js";
 import { createCommands } from "./commands.js";
-import { discoverTarget, homePaths, repositoryId as repoId, trackerProjectKey, type HomeSetup, type RepositorySetup } from "./config.js";
+import { discoverTarget, homePaths, repositoryId as repoId, SetupFailure, trackerProjectKey, type HomeSetup, type RepositorySetup } from "./config.js";
 import { createCoordinator } from "./coordinator.js";
 import { openStore, reportSchema } from "./state.js";
 
@@ -18,7 +18,10 @@ export interface FactoryServices {
   recordSessionNotice(sessionId: string, text: string): Promise<void>;
 }
 const empty = (status: Board["status"]): Board => ({ status, branch: "main", active: [], queue: [], recent: [] });
-const missing = (kind: Selection["kind"]): Selection => ({ kind, accounts: [] });
+const missing = (kind: Exclude<Selection["kind"], "ready">): Selection => ({ kind, accounts: [] });
+const setupFailure = (error: unknown): Selection => error instanceof SetupFailure
+  ? { ...missing(error.kind), ...(error.branch ? { branch: error.branch } : {}) }
+  : missing("unavailable");
 type Kaneo = RemoteContractClient<typeof kaneoFactoryContract>;
 type ActiveSetup = {
   loop: ReturnType<typeof createCoordinator>; matches: (path: string) => Promise<boolean>; wake(): void; stop(): void;
@@ -158,8 +161,12 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
       } : missing("needs-mapping");
 
       const configured = (id: string) => saved.find(entry => repoId(entry.target.repository) === id);
-      async function mappedPath(id: string) {
-        return configured(id)?.target.repository ?? (await kaneo.repositories({})).find(entry => repoId(entry.projectPath) === id)?.projectPath;
+      async function mappedSetup(id: string) {
+        try {
+          const projectPath = configured(id)?.target.repository ?? (await kaneo.repositories({})).find(entry => repoId(entry.projectPath) === id)?.projectPath;
+          const mapped = projectPath && await kaneo.setup({ projectPath });
+          return projectPath && mapped ? { projectPath, mapped } : undefined;
+        } catch { throw new SetupFailure("kaneo-unavailable", "Could not verify the Kaneo mapping."); }
       }
       function conflicts(target: HomeSetup["target"], scope: HomeSetup["scope"], existing?: HomeSetup) {
         return saved.some(entry => entry !== existing && (entry.scope.repository === scope.repository ||
@@ -206,18 +213,18 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
         },
         async settings({ repositoryId }) {
           try {
-            const projectPath = await mappedPath(repositoryId);
-            if (!projectPath) return missing("needs-mapping");
-            const mapped = await kaneo.setup({ projectPath });
-            if (!mapped) return missing("needs-mapping");
+            const setup = await mappedSetup(repositoryId);
+            if (!setup) return missing("needs-mapping");
+            const { projectPath, mapped } = setup;
             const existing = configured(repositoryId);
             const match = existing && sameScope(existing.scope, mapped.scope) ? existing : undefined;
             const current = active.get(repositoryId);
             if (current && !current.loop.canReconfigure()) return missing("in-use");
             const target = match?.target ?? await discoverTarget(projectPath);
-            if (target.repository !== projectPath || conflicts(target, mapped.scope, existing)) return missing("conflict");
+            if (target.repository !== projectPath) return missing("invalid-checkout");
+            if (conflicts(target, mapped.scope, existing)) return missing("conflict");
             return selection(mapped, target, match?.reviewerId === mapped.reviewerId && current ? match.account : undefined);
-          } catch { return missing("unavailable"); }
+          } catch (error) { return setupFailure(error); }
         },
         async configure({ repositoryId, account }) {
           if (configuring || loading) return missing("in-use");
@@ -227,27 +234,30 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
           try {
             const current = active.get(repositoryId);
             if (current && !current.loop.canReconfigure()) return missing("in-use");
-            const projectPath = await mappedPath(repositoryId);
-            if (!projectPath) return missing("needs-mapping");
-            const mapped = await kaneo.setup({ projectPath });
-            if (!mapped) return missing("needs-mapping");
+            const mapping = await mappedSetup(repositoryId);
+            if (!mapping) return missing("needs-mapping");
+            const { projectPath, mapped } = mapping;
             const member = mapped.accounts.find(entry => entry.id === account);
-            if (!member) return missing("unavailable");
+            if (!member) return missing("account-unavailable");
             const existing = configured(repositoryId);
             if (existing && sameScope(existing.scope, mapped.scope) && existing.account === account && existing.reviewerId === mapped.reviewerId &&
               JSON.stringify(existing.statuses) === JSON.stringify(mapped.statuses) && current) return selection(mapped, existing.target, account);
             const target = await discoverTarget(projectPath);
-            if (target.repository !== projectPath || conflicts(target, mapped.scope, existing)) return missing("conflict");
-            const setup: RepositorySetup = { target, scope: mapped.scope, account, reviewerId: mapped.reviewerId, statuses: mapped.statuses,
-              workerLimit: existing?.workerLimit, labels: { project: mapped.project, account: member.name } };
+            if (target.repository !== projectPath) return missing("invalid-checkout");
+            if (conflicts(target, mapped.scope, existing)) return missing("conflict");
+            const setup: RepositorySetup = {
+              target: { ...target, sensitivePaths: existing?.target.sensitivePaths }, scope: mapped.scope, account,
+              reviewerId: mapped.reviewerId, statuses: mapped.statuses, workerLimit: existing?.workerLimit,
+              labels: { project: mapped.project, account: member.name },
+            };
             const replacement = await start(setup);
             const registry = existing ? saved.map(entry => entry === existing ? setup : entry) : [...saved, setup];
             try { await paths.save(registry); }
-            catch (error) { replacement.stop(); throw error; }
+            catch { replacement.stop(); return missing("save-failed"); }
             if (context.signal.aborted) { replacement.stop(); return missing("unavailable"); }
             current?.stop(); active.set(repositoryId, replacement); saved = registry;
             return selection(mapped, target, account);
-          } catch { return missing("unavailable"); }
+          } catch (error) { return setupFailure(error); }
           finally { configuring = false; reconfiguring = undefined; }
         },
         async "remove-repository"({ repositoryId }) {

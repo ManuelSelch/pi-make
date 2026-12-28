@@ -3,9 +3,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createCommands } from "../commands.js";
 import type { Config } from "../config.js";
+
+// Real Git and pipeline subprocesses may contend with other integration tests.
+vi.setConfig({ testTimeout: 15_000 });
 import type { Run } from "../state.js";
 
 async function setup() {
@@ -128,6 +131,63 @@ test("only the pipeline's typed busy error is returned as contention", async () 
     expect(await f.commands.check(path, result.candidate, f.item)).toEqual({ kind: "busy" });
     await failWith("EACCES");
     await expect(f.commands.check(path, result.candidate, f.item)).rejects.toThrow();
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test.each([
+  { file: "unrelated.txt", revert: false, reused: true },
+  { file: "tooling/setup.txt", revert: false, reused: false },
+  { file: "package-lock.json", revert: false, reused: false },
+  { file: "feature.txt", revert: true, reused: false },
+])("local verification after upstream touches $file (reverted: $revert)", async ({ file, revert, reused }) => {
+  const f = await setup();
+  try {
+    f.config.sensitivePaths = ["tooling/"];
+    const path = await f.commands.checkout(f.item);
+    await writeFile(join(path, "feature.txt"), "agent edit\n");
+    const initial = await f.commands.integrate(f.item);
+    if (initial.kind !== "ready") throw new Error("expected initial candidate");
+    const { candidate } = initial;
+    const originalPatch = await f.commands.inspect(path, candidate);
+    await writeFile(f.pipelineModule, `export class Pipeline { async run(suite) {
+      if (suite !== 'all') throw new Error('partial verification');
+      return [{ suite: 'unit', outcome: 'passed' }];
+    } }`);
+    expect(await f.commands.check(path, candidate, f.item)).toEqual({ ok: true, detail: "" });
+    const run = { ...f.item, worktree: path, candidate, approval: { ...candidate, revision: randomUUID() }, localCheck: { ...candidate, executedOn: candidate } };
+    if (file.includes("/")) await mkdir(join(f.repository, "tooling"));
+    await writeFile(join(f.repository, file), "upstream edit\n");
+    f.git("add", file); f.git("commit", "-m", "upstream edit");
+    if (revert) f.git("revert", "--no-edit", "HEAD");
+    f.git("push", "origin", "main");
+
+    expect(await f.commands.inspect(path, candidate)).toBe(originalPatch);
+    expect(await f.commands.push(path, candidate)).toBe("moved");
+    const moved = await f.commands.integrate(run);
+    if (moved.kind !== "ready") throw new Error("expected clean integration");
+    expect(moved.candidate.base).not.toBe(candidate.base);
+    if (reused) await writeFile(f.pipelineModule, "throw new Error('pipeline should not run again');");
+    expect(await f.commands.check(path, moved.candidate, run)).toEqual({ ok: true, detail: "", ...(reused ? { reused: true } : {}) });
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
+
+test("same-file repairs run full checks; extending the reviewed file set stops before checks", async () => {
+  const f = await setup();
+  try {
+    const path = await f.commands.checkout(f.item);
+    await writeFile(join(path, "feature.txt"), "agent edit\n");
+    const initial = await f.commands.integrate(f.item);
+    if (initial.kind !== "ready") throw new Error("expected initial candidate");
+    const run = { ...f.item, worktree: path, approval: { ...initial.candidate, revision: randomUUID() } };
+    await writeFile(join(path, "feature.txt"), "agent fix\n");
+    const fixed = await f.commands.integrate(run);
+    if (fixed.kind !== "ready") throw new Error("expected repaired candidate");
+    expect(await f.commands.check(path, fixed.candidate, run)).toEqual({ ok: true, detail: "" });
+
+    await writeFile(join(path, "outside.txt"), "out of scope\n");
+    const expanded = await f.commands.integrate(run);
+    if (expanded.kind !== "ready") throw new Error("expected expanded candidate");
+    expect(await f.commands.check(path, expanded.candidate, run)).toEqual({ kind: "scope" });
   } finally { await rm(f.root, { recursive: true, force: true }); }
 });
 

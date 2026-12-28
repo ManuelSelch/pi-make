@@ -24,8 +24,8 @@ export interface Ports {
   prompt(id: string, message: string, signal: AbortSignal, hidden?: boolean): Promise<void>;
   replyNotice(run: Run, message: string): Promise<void>;
   prepareCiRepair?(path: string): Promise<void>;
-  integrate(run: Run): Promise<{ kind: "conflict" } | { kind: "changed" } | { kind: "ready"; candidate: Candidate }>;
-  check(path: string, candidate: Candidate, run: Run, signal?: AbortSignal): Promise<{ ok: boolean; detail: string } | { kind: "busy" | "changed" | "moved" }>;
+  integrate(run: Run): Promise<{ kind: "conflict" | "changed" | "rewritten" } | { kind: "ready"; candidate: Candidate }>;
+  check(path: string, candidate: Candidate, run: Run, signal?: AbortSignal): Promise<{ ok: boolean; detail: string; reused?: boolean } | { kind: "busy" | "changed" | "moved" | "scope" }>;
   inspect(path: string, candidate: Candidate): Promise<string | null>;
   push(path: string, candidate: Candidate, signal?: AbortSignal): Promise<"accepted" | "moved">;
   published(sha: string): Promise<boolean>;
@@ -36,14 +36,18 @@ const visiblePhase: Partial<Record<Run["step"], Phase>> = {
 };
 const runId = (run: Run) => run.attemptId ?? run.id;
 const ended = (run: Run) => run.step === "done" || run.step === "cancelled";
+const sameCandidate = (a: Candidate, b: Candidate) => a.sha === b.sha && a.base === b.base;
+const verified = (run: Run) => run.candidate && run.localCheck && sameCandidate(run.candidate, run.localCheck);
 const checkUnavailable = "The approved Pi pipeline could not run. Check its setup and approval.";
 const checkBusy = "The local pipeline is still busy. Retry local checks after the other run finishes.";
 const checkoutChanged = "The worktree changed after the candidate was saved. Inspect it before retrying.";
 const busyWaitMs = 5 * 60_000;
+const pausedReason = "Paused — continue in session.";
+const acceptsReply = (issue: Run["issue"]) => issue === "question" || issue === "paused";
 
 function canRetryChecks(run: Run) {
   // The earlier pre-push handoff (including PIC-33) already stores this exact reason.
-  return run.step === "review" && run.reviewerOwns === true && !!run.candidate && !!run.worktree && !run.approval &&
+  return run.step === "review" && run.reviewerOwns === true && !!run.candidate && !!run.worktree &&
     (run.reason === checkUnavailable || run.reason === checkBusy);
 }
 
@@ -85,7 +89,7 @@ export function createCoordinator(ports: Ports) {
     Object.assign(run, fields, { step, since: Date.now() });
     await save();
   };
-  const handoff = (run: Run, reason: string, isQuestion = false) => move(run, "handoff", { reason, issue: isQuestion ? "question" : "review", inTurn: false });
+  const handoff = (run: Run, reason: string, issue: "question" | "paused" | "review" = "review") => move(run, "handoff", { reason, issue, inTurn: false });
   async function rejectReply(run: Run, reason: string, delivered = false) {
     await accepting.get(run);
     if (ended(run) || run.step === "cancelling") return;
@@ -93,7 +97,7 @@ export function createCoordinator(ports: Ports) {
     await move(run, "review", { issue: "review", reason, answer: undefined, inTurn: false });
   }
   const awaitingReply = (run: Run) => (run.inTurn && run.report?.kind === "question") ||
-    (run.issue === "question" && (run.step === "handoff" || run.step === "blocked"));
+    (acceptsReply(run.issue) && (run.step === "handoff" || run.step === "blocked"));
   async function stillOwned(run: Run) {
     const task = await ports.tracker.lookup(run.id);
     if (task.status === rules.progress && task.assigneeId === rules.factory) return true;
@@ -103,7 +107,7 @@ export function createCoordinator(ports: Ports) {
   async function repair(run: Run, issue: "merge" | "local" | "ci", request: string) {
     if (run.attempts >= rules.retries) return handoff(run, `Repair limit reached. ${request}`);
     const returnedFrom = issue === "merge" ? "Merge" : issue === "local" ? "Local checks" : "CI on main";
-    await move(run, "implement", { issue, returnedFrom, request, attempts: run.attempts + 1, turn: issue === "merge" ? "merge" : "implement", report: undefined, candidate: undefined, reviewId: undefined, approval: undefined });
+    await move(run, "implement", { issue, returnedFrom, request, attempts: run.attempts + 1, turn: issue === "merge" ? "merge" : "implement", report: undefined, candidate: undefined, localCheck: undefined });
   }
   async function act(run: Run, signal: AbortSignal) {
     const interrupted = () => stopped() || signal.aborted;
@@ -139,7 +143,7 @@ export function createCoordinator(ports: Ports) {
         if (current.status === rules.review && current.assigneeId === rules.factory) await tracker.assign(run.id, rules.reviewer, rules.review, rules.factory);
         else if (current.status !== rules.review || current.assigneeId !== rules.reviewer)
           return rejectReply(run, "The reviewer or status changed in Kaneo.");
-        return move(run, run.issue === "question" ? run.answer ? "resume" : "blocked" : run.issue === "approval" ? "approval" : "review", { reviewerOwns: true });
+        return move(run, acceptsReply(run.issue) ? run.answer ? "resume" : "blocked" : run.issue === "approval" ? "approval" : "review", { reviewerOwns: true });
       }
       case "resume": {
         const current = await tracker.lookup(run.id);
@@ -169,8 +173,8 @@ export function createCoordinator(ports: Ports) {
     switch (run.step) {
       case "implement": {
         if (run.inTurn) {
-          if (run.report?.kind === "question") return handoff(run, "The Pi session has a question for you.", true);
-          return handoff(run, "The server was interrupted during a Pi turn. Review the saved session before continuing.");
+          if (run.report?.kind === "question") return handoff(run, "The Pi session has a question for you.", "question");
+          return handoff(run, pausedReason, "paused");
         }
         const answer = run.answer;
         try {
@@ -182,24 +186,28 @@ export function createCoordinator(ports: Ports) {
           const session = await ports.session(run);
           Object.assign(run, session);
           if (interrupted()) return;
+          run.taskBrief ??= `Kaneo task ${run.ticket}: ${run.title}\n\n${await tracker.description(run.id)}`;
           const request = answer
             ? `Continue the current task in this session using the user's reply below. Chat feedback or mockup approval is not authorization to publish.\n\n${answer}`
-            : run.request ?? `Kaneo task ${run.ticket}: ${run.title}\n\n${await tracker.description(run.id)}`;
+            : run.request ?? run.taskBrief;
+          const scope = run.approval ? `\n\nThis Factory Run is already approved. Stay within the original task scope below and the reviewed files. If the repair needs broader scope, report a blocker instead of expanding the change, even if chat feedback proposes additional work.\n\n${run.taskBrief}` : "";
           if (interrupted()) return;
           Object.assign(run, { inTurn: true, report: undefined, answer: undefined });
           await save();
           if (interrupted()) return;
-          await ports.prompt(session.sessionId, `${kickoff}\n\n${request}`, signal, ...(answer ? [true] as const : []));
+          await ports.prompt(session.sessionId, `${kickoff}\n\n${request}${scope}`, signal, ...(answer ? [true] as const : []));
         } catch {
           if (interrupted()) return;
+          if (run.inTurn && !run.report) return handoff(run, pausedReason, "paused");
           const reason = "The Pi session or checkout could not complete its turn. Inspect the worktree and session.";
           if (answer || run.answer) return rejectReply(run, reason, !!answer);
           return handoff(run, reason);
         }
         if (interrupted()) return;
         const report = run.report as Report | undefined;
-        if (report?.kind === "question") return handoff(run, "The Pi session has a question for you.", true);
-        if (report?.kind !== "ready") return handoff(run, report?.detail ?? "The Pi turn ended without a factory result.");
+        if (!report) return handoff(run, pausedReason, "paused");
+        if (report.kind === "question") return handoff(run, "The Pi session has a question for you.", "question");
+        if (report.kind === "blocker") return handoff(run, report.detail);
         return move(run, "merge", { inTurn: false, report: undefined, request: undefined });
       }
       case "merge": {
@@ -208,8 +216,10 @@ export function createCoordinator(ports: Ports) {
         catch { if (!interrupted()) await handoff(run, "Could not integrate the candidate with the configured target branch."); return; }
         if (interrupted()) return;
         if (result.kind === "changed") return handoff(run, checkoutChanged);
+        if (result.kind === "rewritten") return handoff(run, "The target branch history was rewritten. Inspect the worktree before continuing.");
         if (result.kind === "conflict") return repair(run, "merge", "Resolve the existing merge conflicts in the factory worktree and finish the merge without discarding main's changes. Then report ready for fresh checks.");
-        return move(run, "check", { candidate: result.candidate, issue: undefined, turn: undefined, returnedFrom: undefined });
+        if (result.kind === "ready") return move(run, "check", { candidate: result.candidate, issue: undefined, turn: undefined, returnedFrom: undefined });
+        return;
       }
       case "check": {
         if (!run.worktree || !run.candidate) return handoff(run, "The integrated candidate is missing.");
@@ -229,15 +239,20 @@ export function createCoordinator(ports: Ports) {
         run.pipelineBusySince = undefined;
         if ("kind" in result) {
           if (result.kind === "moved") return move(run, "merge");
+          if (result.kind === "scope") return handoff(run, "The repair changed files outside the reviewed scope. Nothing further was pushed.");
           return handoff(run, checkoutChanged);
         }
         if (!result.ok) return repair(run, "local", `Local checks failed before push. Fix the issue and report ready.\n\n${result.detail}`);
-        return move(run, "handoff", { issue: "approval", reviewId: randomUUID(), approval: undefined });
+        const executedOn = result.reused ? run.localCheck?.executedOn : run.candidate;
+        if (!executedOn) return handoff(run, "The earlier local check result is missing. Nothing further was pushed.");
+        const localCheck = { ...run.candidate, executedOn };
+        if (run.approval) return move(run, "push", { localCheck });
+        return move(run, "handoff", { issue: "approval", reviewId: randomUUID(), localCheck });
       }
       case "push": {
-        if (!run.worktree || !run.candidate || !run.approval || run.approval.revision !== run.reviewId ||
-          run.approval.sha !== run.candidate.sha || run.approval.base !== run.candidate.base)
-          return handoff(run, "No approval matches the checked candidate. Nothing further was pushed.");
+        if (!run.worktree || !run.candidate || !run.approval)
+          return handoff(run, "This Factory Run has no publish approval. Nothing further was pushed.");
+        if (!verified(run)) return move(run, "check");
         let result: Awaited<ReturnType<Ports["push"]>>;
         try { result = await ports.push(run.worktree, run.candidate, signal); }
         catch (error) {
@@ -247,7 +262,7 @@ export function createCoordinator(ports: Ports) {
           return;
         }
         if (interrupted()) return;
-        if (result === "moved") return move(run, "merge", { candidate: undefined, approval: undefined, reviewId: undefined });
+        if (result === "moved") return move(run, "merge");
         return move(run, "ci", { ciStarted: Date.now(), ciUrl: undefined });
       }
       case "ci": {
@@ -287,7 +302,7 @@ export function createCoordinator(ports: Ports) {
 
   async function inspectReview(run: Run, revision?: string): Promise<Review | null> {
     const { id, candidate, worktree, reviewId } = run;
-    if (!candidate || !worktree || !reviewId || (revision && revision !== reviewId)) return null;
+    if (!candidate || !worktree || !reviewId || run.approval || (revision && revision !== reviewId)) return null;
     const current = await ports.tracker.lookup(id);
     if (stopped() || run.step !== "approval") return null;
     if (current.status !== rules.review || current.assigneeId !== rules.reviewer) {
@@ -297,8 +312,7 @@ export function createCoordinator(ports: Ports) {
     const patch = await ports.inspect(worktree, candidate);
     if (stopped() || run.step !== "approval") return null;
     if (patch === null) {
-      await move(run, "resume", { resumeTo: "merge", candidate: undefined, approval: undefined, reviewId: undefined,
-        reason: "The candidate or main changed. The Factory will merge, recheck, and request approval again." });
+      await move(run, "review", { issue: "review", reason: checkoutChanged });
       return null;
     }
     return patch.trim() ? { id: runId(run), ticket: run.ticket, revision: reviewId, ...candidate, patch, target: rules.target } : null;
@@ -358,7 +372,7 @@ export function createCoordinator(ports: Ports) {
         const request = feedback ? `The reviewer requested changes before push:\n${feedback}` : undefined;
         await move(run, "resume", { resumeTo: feedback ? "implement" : "push", request, reason: undefined,
           approval: feedback ? undefined : { revision, sha: review.sha, base: review.base },
-          ...(feedback ? { candidate: undefined, reviewId: undefined, returnedFrom: "Approval" } : {}) });
+          ...(feedback ? { candidate: undefined, localCheck: undefined, reviewId: undefined, returnedFrom: "Approval" } : {}) });
         return true;
       });
     },
@@ -443,11 +457,11 @@ export function createCoordinator(ports: Ports) {
     },
     async answer(id: string, path: string | undefined, answer: string, record: (text: string) => void) {
       const run = ports.runs.find(item => !ended(item) && (item.sessionId === id || (path && item.sessionPath === path)) &&
-        (awaitingReply(item) || item.answer || (item.step === "cancelling" && item.issue === "question")));
+        (awaitingReply(item) || item.answer || (item.step === "cancelling" && acceptsReply(item.issue))));
       if (!run || !answer.trim()) return false;
       if (stopped()) throw new Error("Factory is unavailable and could not accept your reply.");
       if (run.step === "cancelling") throw new Error("The Factory run is being cancelled and cannot accept a reply.");
-      if (run.answer || accepting.has(run)) throw new Error("A Factory reply is already queued for this question.");
+      if (run.answer || accepting.has(run)) throw new Error("A Factory reply is already queued for this run.");
       let recorded!: () => void;
       accepting.set(run, new Promise(resolve => { recorded = resolve; }));
       const blocked = run.step === "blocked";
@@ -458,7 +472,7 @@ export function createCoordinator(ports: Ports) {
         record(answer);
       } catch (error) {
         run.answer = undefined;
-        if (run.step === "resume" && run.issue === "question") run.step = "blocked";
+        if (run.step === "resume" && acceptsReply(run.issue)) run.step = "blocked";
         if (!stopped()) await save();
         throw error;
       } finally { accepting.delete(run); recorded(); }
@@ -471,6 +485,12 @@ export function createCoordinator(ports: Ports) {
         ...(run.sessionPath ? { sessionPath: run.sessionPath } : {}),
         ...(run.ciUrl ? { ciUrl: run.ciUrl } : {}),
       });
+      const evidence = (run: Run) => ({
+        ...(run.approval ? { approved: true } : {}),
+        ...(run.step !== "merge" && run.localCheck && run.candidate && verified(run) ? {
+          localVerification: sameCandidate(run.localCheck.executedOn, run.candidate) ? "executed" as const : "reused" as const,
+        } : {}),
+      });
       return {
         status: available ? "ready" : "unavailable", branch: rules.branch,
         queue: queue.filter(item => !taskRecorded(item)),
@@ -478,16 +498,16 @@ export function createCoordinator(ports: Ports) {
           ...task(run), phase: run.answer ? "Implementing" : canRetryChecks(run) || run.resumeTo === "check" || run.reason === checkoutChanged ? "Local checks" : run.issue === "merge" ? "Merge" : visiblePhase[run.step] ?? (run.ciUrl ? "CI on main" : run.turn === "merge" ? "Merge" : "Implementing"), since: run.since,
           ...(run.step === "cancelling" ? { cancelling: true, ...(run.confirmPush ? { phase: "Push" as const, confirmingPush: true } : {}) } :
             run.answer && (run.step !== "implement" || run.inTurn) ? { replyQueued: true } :
-            !run.answer && awaitingReply(run) ? { issue: "question" as const } :
+            !run.answer && awaitingReply(run) ? { issue: run.issue === "paused" ? "paused" as const : "question" as const } :
             run.issue && run.issue !== "question" && (run.issue !== "approval" || run.step === "approval") ? { issue: run.issue } : {}),
           ...(run.step === "implement" && run.returnedFrom ? { returnedFrom: run.returnedFrom } : {}),
-          ...links(run),
+          ...links(run), ...evidence(run),
           ...(run.step === "check" && run.pipelineBusySince !== undefined ? { reason: "Waiting for the local pipeline to become available." } :
-            !run.answer && (run.step === "review" || run.step === "resume" || run.step === "merge") && run.reason ? { reason: run.reason.split("\n")[0]?.slice(0, 800) } : {}),
+            !run.answer && (run.step === "review" || run.step === "resume" || run.step === "merge" || run.issue === "paused") && run.reason ? { reason: run.reason.split("\n")[0]?.slice(0, 800) } : {}),
           ...(canRetryChecks(run) ? { canRetryChecks: true } : {}),
         })),
         recent: ports.runs.filter(run => ended(run) && !run.hidden).sort((a, b) => b.since - a.since).map(run => ({
-          ...task(run), ...links(run), since: run.since, outcome: run.step === "cancelled" ? "cancelled" : "done",
+          ...task(run), ...links(run), ...evidence(run), since: run.since, outcome: run.step === "cancelled" ? "cancelled" : "done",
           ...(run.pushOutcome ? { pushOutcome: run.pushOutcome } : {}), ...(canRestart(run) ? { canRestart: true } : {}),
         })),
       };

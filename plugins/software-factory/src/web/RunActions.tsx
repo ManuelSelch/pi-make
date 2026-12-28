@@ -55,6 +55,13 @@ export function useRetryChecks(retryChecks: () => Promise<boolean>) {
   return { retry, retrying, retryFailed };
 }
 
+export function RunEvidence({ run }: { run: Pick<Board["active"][number], "approved" | "localVerification"> }) {
+  return <>
+    {run.approved && <Text size="xs" c="dimmed">Run approved</Text>}
+    {run.localVerification && <Text size="xs" c="dimmed">{run.localVerification === "reused" ? "Local checks reused from an earlier base" : "Local checks passed on this candidate"}</Text>}
+  </>;
+}
+
 export function CancellationStatus({ run }: { run: Board["active"][number] }) {
   return run.cancelling ? <Text size="xs" c="dimmed" role="status">{run.confirmingPush ? "Confirming push outcome…" : "Stopping run…"}</Text> : null;
 }
