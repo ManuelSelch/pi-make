@@ -59,6 +59,12 @@ function worktreeGroup(cwd: string): string {
   return marker === -1 ? cwd : normalized.slice(0, marker + WORKTREES_SEGMENT.length + (worktreeName(cwd)?.length ?? 0));
 }
 
+/** Pi also creates sibling worktrees at `…/<repo>-worktrees/<branch>/…`. */
+function siblingRepository(cwd: string): string | null {
+  const match = /^(.*?\/)?([^/]+)-worktrees\/[^/]+/.exec(cwd.replaceAll("\\", "/"));
+  return match ? `${match[1] ?? ""}${match[2]}` : null;
+}
+
 async function mapWithLimit<T>(items: readonly T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> {
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
@@ -70,18 +76,25 @@ async function mapWithLimit<T>(items: readonly T[], limit: number, worker: (item
 }
 
 /**
- * Project key for every session cwd: the Git repository root when resolvable, otherwise a
- * deleted worktree is merged into a live repository of the same name when that name is
- * unambiguous, or into its `…/.worktrees/<name>` group. Everything else keeps its own path.
+ * Use Git's repository root when available. For removed worktrees, infer the sibling
+ * repository path from Pi's layout, or match `…/.worktrees/<name>` by unambiguous name.
+ * Everything else keeps its own path.
  */
 export async function projectKeysByCwd(index: StatsIndex, lookup: RepositoryLookup): Promise<Map<string, string>> {
   const cwds = [...new Set(index.sessions.map((session) => session.cwd).filter((cwd) => cwd.length > 0))];
   const resolved = new Map<string, string>();
-  const unresolved: string[] = [];
+  const unresolved = new Map<string, string | null>();
   await mapWithLimit(cwds, CONCURRENCY, async (cwd) => {
     const root = await lookup.repositoryRoot(cwd);
-    if (root) resolved.set(cwd, root);
-    else unresolved.push(cwd);
+    if (root) {
+      resolved.set(cwd, root);
+      return;
+    }
+
+    const sibling = worktreeName(cwd) ? null : siblingRepository(cwd);
+    const siblingRoot = sibling ? await lookup.repositoryRoot(sibling) : null;
+    if (siblingRoot) resolved.set(cwd, siblingRoot);
+    else unresolved.set(cwd, sibling);
   });
 
   const byName = new Map<string, string | null>();
@@ -90,7 +103,11 @@ export async function projectKeysByCwd(index: StatsIndex, lookup: RepositoryLook
     byName.set(name, byName.has(name) ? null : root);
   }
 
-  for (const cwd of unresolved) {
+  for (const [cwd, sibling] of unresolved) {
+    if (sibling) {
+      resolved.set(cwd, sibling);
+      continue;
+    }
     const name = worktreeName(cwd);
     const known = name ? byName.get(name) : undefined;
     resolved.set(cwd, known ?? (name ? worktreeGroup(cwd) : cwd));
