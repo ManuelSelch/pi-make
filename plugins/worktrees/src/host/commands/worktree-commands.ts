@@ -1,23 +1,25 @@
 import type { CancellationSignal } from "@manuelselch/pi-sdk";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { WorktreeController } from "./worktree-controller.js";
+import type { WorktreesServices } from "../index.js";
 import { pruneWorktrees } from "./git.js";
 import { completeWorktreeArguments } from "./completion.js";
 import { openCleanupSelector } from "./worktree-cleanup-ui.js";
 import { normalizePath } from "./parse.js";
 import { withUiLock } from "./ui-lock.js";
 import { startCleanupProgress } from "./worktree-cleanup-progress.js";
-import type { CleanupOutcome } from "./cleanup.js";
+
+const activeCleanupRepositories = new Set<string>();
 
 export function registerWorktreeCommands(
   pi: Pick<ExtensionAPI, "on" | "registerCommand">,
   controller: WorktreeController,
   activation: CancellationSignal,
+  services: Pick<WorktreesServices, "withSessionScope"> & { refreshProjects(): Promise<void> },
 ): void {
-  const activeProgress = new Set<ReturnType<typeof startCleanupProgress>>();
+  const stopCleanupJobs = new Set<() => void>();
   pi.on("session_shutdown", () => {
-    for (const progress of activeProgress) progress.dispose();
-    activeProgress.clear();
+    for (const stop of stopCleanupJobs) stop();
   });
   pi.registerCommand("worktree", {
     description: "List, update, clean up, or prune Git worktrees",
@@ -47,6 +49,10 @@ export function registerWorktreeCommands(
             if (rest) return ctx.ui.notify("Usage: /worktree cleanup", "warning");
 
             const candidates = controller.cleanupCandidates(ctx);
+            const primary = candidates.find(({ worktree }) => worktree.primary);
+            if (!primary) return ctx.ui.notify("Could not determine the primary worktree.", "warning");
+            const repository = normalizePath(primary.worktree.path);
+            if (activeCleanupRepositories.has(repository)) return ctx.ui.notify("Cleanup is already running for this repository.", "warning");
             const selected = await withUiLock(() => openCleanupSelector(ctx, candidates, signal));
             if (signal.aborted) return;
             if (selected === null) return ctx.ui.notify("Cleanup cancelled.", "info");
@@ -76,17 +82,29 @@ export function registerWorktreeCommands(
             if (signal.aborted) return;
             if (!approved) return ctx.ui.notify("The user declined cleanup. Worktrees kept.", "info");
 
-            const approvedDirtyPaths = new Set(dirty.map(({ candidate }) => candidate.worktree.path));
+            if (activeCleanupRepositories.has(repository)) return ctx.ui.notify("Cleanup is already running for this repository.", "warning");
             const progress = startCleanupProgress(ctx.ui);
-            activeProgress.add(progress);
-            let outcome: CleanupOutcome;
-            try {
-              outcome = await controller.cleanup(ctx, selected, approvedDirtyPaths, signal, progress.update);
-            } finally {
-              activeProgress.delete(progress);
+            const job = new AbortController();
+            const stop = () => { job.abort(); progress.dispose(); };
+            activeCleanupRepositories.add(repository);
+            stopCleanupJobs.add(stop);
+            activation.addEventListener("abort", stop, { once: true });
+
+            const targets = selectedCandidates.map(({ selection, candidate }) => ({
+              ...selection, branch: candidate.worktree.branch, head: candidate.worktree.head, dirty: candidate.dirty,
+            }));
+            // Return from the slash command while this separately owned job runs.
+            void controller.cleanup(ctx.cwd, targets, services.withSessionScope, job.signal, progress.update).then(outcome => {
+              if (!job.signal.aborted) ctx.ui.notify(outcome.text, outcome.results.every(result => result.removed) ? "info" : "warning");
+            }, err => {
+              if (!job.signal.aborted) ctx.ui.notify(err instanceof Error ? err.message : String(err), "error");
+            }).finally(() => {
+              activation.removeEventListener("abort", stop);
+              stopCleanupJobs.delete(stop);
+              activeCleanupRepositories.delete(repository);
               progress.dispose();
-            }
-            ctx.ui.notify(outcome.text, outcome.results.every((result) => result.removed) ? "info" : "warning");
+              return services.refreshProjects();
+            }).catch(() => { /* The job already reported its outcome; publication is best-effort. */ });
             return;
           }
           case "prune": {

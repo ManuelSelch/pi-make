@@ -173,6 +173,18 @@ export function isDirty(worktreePath: string): boolean {
   return result.ok && result.output !== "";
 }
 
+export async function listWorktreesAsync(cwd: string, signal: AbortSignal): Promise<WorktreeInfo[]> {
+  const result = await gitLong(cwd, ["worktree", "list", "--porcelain"], { signal, timeout: QUICK_TIMEOUT });
+  if (!result.ok) throw new Error(result.output);
+  return parseWorktreeList(result.output);
+}
+
+export async function isDirtyAsync(cwd: string, signal: AbortSignal): Promise<boolean> {
+  const result = await gitLong(cwd, ["status", "--porcelain"], { signal, timeout: QUICK_TIMEOUT });
+  if (!result.ok) throw new Error(result.output);
+  return result.output !== "";
+}
+
 export function branchExists(cwd: string, branch: string): boolean {
   return git(cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).ok;
 }

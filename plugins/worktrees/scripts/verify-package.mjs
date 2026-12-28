@@ -10,6 +10,7 @@ const services = {
   createSession: async () => "created",
   relocateSession: async () => "moved",
   archiveSession: async () => {},
+  refreshProjects: async () => {},
 };
 assert.equal(host.createWorktreesPlugin(services).id, "worktrees");
 assert.equal("createWorktreesPlugin" in (await import("@manuelselch/pi-plugin-worktrees/web")), false);

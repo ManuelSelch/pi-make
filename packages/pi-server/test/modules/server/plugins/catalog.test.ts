@@ -6,7 +6,7 @@ import type { ServerPluginServices } from "../../../../src/index.js";
 const services: ServerPluginServices = {
   getSession: vi.fn(), sessionKey: vi.fn(), readMessageImage: vi.fn(), onSessionEnded: vi.fn(), getSessions: vi.fn(),
   withSessionScope: vi.fn(), createSession: vi.fn(), openSavedSession: vi.fn(), runSessionTurn: vi.fn(), relocateSession: vi.fn(), archiveSession: vi.fn(),
-  onSessionInput: vi.fn(), recordSessionNotice: vi.fn(),
+  onSessionInput: vi.fn(), recordSessionNotice: vi.fn(), refreshProjects: vi.fn(),
 };
 
 it("delivers only a plugin’s own settings to its factory without publishing values", async () => {

@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { ChildProcess, execFile, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,6 +14,11 @@ vi.mock("@earendil-works/pi-coding-agent", async importOriginal => ({
   ...await importOriginal<typeof import("@earendil-works/pi-coding-agent")>(),
   createAgentSessionFromServices: vi.fn(),
 }));
+
+vi.mock("node:child_process", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:child_process")>();
+  return { ...actual, execFile: vi.fn(actual.execFile) };
+});
 
 export class WorktreeSessionDriver {
   private root!: string;
@@ -144,6 +149,62 @@ export class WorktreeSessionDriver {
     await this.waitForTurn("cleanup");
   }
 
+  async pauseWorktreeDeletion() {
+    const actual = await vi.importActual<typeof import("node:child_process")>("node:child_process");
+    let release!: () => void;
+    const paused = new Promise<void>(resolve => { release = resolve; });
+    let entered!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    const execute = (...args: unknown[]) => Reflect.apply(actual.execFile, undefined, args);
+    vi.mocked(execFile).mockImplementation((...args: unknown[]) => {
+      const command = args[1];
+      if (!Array.isArray(command) || command[0] !== "worktree" || command[1] !== "remove" || !command.includes(this.target)) return execute(...args);
+      void paused.then(() => execute(...args));
+      entered();
+      return new ChildProcess();
+    });
+    return { started, release };
+  }
+
+  async shouldChatDuringCleanup() {
+    const sessionId = this.origin.snapshot.sessionId;
+    await this.wire.wait(frame => frame.type === "event" && frame.event === "presentation.changed" && frame.sessionId === sessionId
+      && JSON.stringify(frame.data).includes("Cleanup 1/1"));
+    this.wire.send("session.list", "cleanup-inventory");
+    expect(await this.wire.response("cleanup-inventory")).toMatchObject({ ok: true, result: { sessions: [expect.objectContaining({ sessionId, status: "idle" })] } });
+    this.wire.send("message.send", "chat-during-cleanup", { message: "Can we keep planning?" }, sessionId);
+    const finished = await this.wire.wait(frame => frame.type === "event" && frame.event === "operation.finished" && frame.data.requestId === "chat-during-cleanup");
+    expect(finished).toMatchObject({ data: { outcome: "completed" } });
+    await this.shouldKeepWorktree(true, true);
+  }
+
+  async shouldRejectDuplicateCleanup() {
+    const sessionId = this.origin.snapshot.sessionId;
+    this.wire.send("message.send", "duplicate-cleanup", { message: "/worktree cleanup" }, sessionId);
+    await this.wire.wait(frame => frame.type === "event" && frame.event === "notification.created" && frame.sessionId === sessionId
+      && frame.data.message === "Cleanup is already running for this repository.");
+    await this.waitForTurn("duplicate-cleanup");
+  }
+
+  async openSessionInCleanupTarget() {
+    this.wire.send("session.create", "open-cleanup-target", { projectPath: this.target });
+    expect(await this.wire.response("open-cleanup-target")).toMatchObject({ ok: true });
+  }
+
+  async shouldSkipWorktreeWithOpenSession() {
+    await this.wire.wait(frame => frame.type === "event" && frame.event === "notification.created" && frame.sessionId === this.origin.snapshot.sessionId
+      && frame.data.message.includes("Close sessions in this worktree before removing it."));
+    await this.shouldKeepWorktree(true, true);
+  }
+
+  async shouldFinishCleanup() {
+    await this.wire.wait(frame => frame.type === "event" && frame.event === "notification.created" && frame.sessionId === this.origin.snapshot.sessionId
+      && frame.data.message.startsWith("Cleanup finished: removed 1 worktree"));
+    await this.wire.wait(frame => frame.type === "event" && frame.event === "presentation.changed" && frame.sessionId === this.origin.snapshot.sessionId
+      && !frame.data.widgets.some(widget => widget.key === "worktree-cleanup"));
+    await this.shouldKeepWorktree(false, false);
+  }
+
   async shouldKeepWorktree(kept: boolean, keepBranch: boolean) {
     if (kept) await expect(access(this.target)).resolves.toBeUndefined();
     else await expect(access(this.target)).rejects.toMatchObject({ code: "ENOENT" });
@@ -211,6 +272,7 @@ export class WorktreeSessionDriver {
     try { await this.server?.close(); }
     finally {
       vi.mocked(createAgentSessionFromServices).mockReset();
+      vi.mocked(execFile).mockReset();
       vi.unstubAllEnvs();
       if (this.root) await rm(this.root, { recursive: true, force: true, maxRetries: 3 });
     }

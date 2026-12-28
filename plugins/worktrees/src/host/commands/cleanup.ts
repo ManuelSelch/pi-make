@@ -5,6 +5,12 @@ export interface CleanupSelection {
   deleteBranch: boolean;
 }
 
+export interface ApprovedCleanupTarget extends CleanupSelection {
+  branch: string | null;
+  head: string;
+  dirty: boolean;
+}
+
 export interface CleanupCandidate {
   worktree: WorktreeInfo;
   current: boolean;
@@ -34,8 +40,9 @@ export interface CleanupProgress {
 
 export interface CleanupDeps {
   onProgress?(progress: CleanupProgress): void;
-  listWorktrees(): WorktreeInfo[];
-  isDirty(path: string): boolean;
+  signal: AbortSignal;
+  listWorktrees(): Promise<WorktreeInfo[]>;
+  isDirty(path: string): Promise<boolean>;
   removeWorktree(path: string, force: boolean): Promise<{ ok: boolean; output: string }>;
   deleteBranch(branch: string): Promise<{ ok: boolean; output: string }>;
 }
@@ -43,13 +50,11 @@ export interface CleanupDeps {
 /** Remove selected worktrees serially, then optionally delete their local branches safely. */
 export async function runCleanup(
   currentCwd: string,
-  selections: CleanupSelection[],
-  approvedDirtyPaths: ReadonlySet<string>,
+  selections: ApprovedCleanupTarget[],
   deps: CleanupDeps,
 ): Promise<CleanupOutcome> {
   if (selections.length === 0) return { text: "No worktrees selected.", results: [] };
 
-  const approvedDirtyKeys = new Set([...approvedDirtyPaths].map(normalizePath));
   const total = new Set(selections.map(selection => normalizePath(selection.path))).size;
   const seen = new Set<string>();
   const results: CleanupItemResult[] = [];
@@ -58,33 +63,36 @@ export async function runCleanup(
     if (seen.has(key)) continue;
     seen.add(key);
 
-    const target = deps.listWorktrees().find((worktree) => normalizePath(worktree.path) === key);
+    deps.signal.throwIfAborted();
+    const target = (await deps.listWorktrees()).find(worktree => normalizePath(worktree.path) === key);
     const progress = { index: seen.size, total, label: target?.branch ?? selection.path };
     deps.onProgress?.({ ...progress, phase: "checking" });
-    if (!target) {
+    if (!target || target.branch !== selection.branch || target.head !== selection.head) {
       results.push({
         path: selection.path,
-        branch: null,
+        branch: selection.branch,
         removed: false,
         branchDeleted: false,
-        message: `Skipped ${selection.path}: the worktree no longer exists.`,
+        message: `Skipped ${selection.path}: the approved worktree is missing or has changed.`,
       });
       continue;
     }
 
-    const dirty = deps.isDirty(target.path);
+    const dirty = await deps.isDirty(target.path);
     const risk = assessRemoval(target, currentCwd, dirty);
-    if (!risk.ok && (!risk.confirmable || !approvedDirtyKeys.has(key))) {
+    if (!risk.ok && (!risk.confirmable || !selection.dirty)) {
       const reason = risk.reasons.join("; ");
-      const message = risk.confirmable && !approvedDirtyKeys.has(key)
+      const message = risk.confirmable && !selection.dirty
         ? `Skipped ${target.branch ?? target.path}: worktree is dirty; uncommitted changes require explicit confirmation.`
         : `Skipped ${target.branch ?? target.path}: ${reason}.`;
       results.push({ path: target.path, branch: target.branch, removed: false, branchDeleted: false, message });
       continue;
     }
 
+    deps.signal.throwIfAborted();
     deps.onProgress?.({ ...progress, phase: "removing" });
     const removal = await deps.removeWorktree(target.path, dirty);
+    deps.signal.throwIfAborted();
     if (!removal.ok) {
       results.push({
         path: target.path,

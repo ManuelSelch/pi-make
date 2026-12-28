@@ -47,6 +47,8 @@ export interface ServerPluginServices {
   onSessionEnded(listener: (sessionId: string) => void): () => void;
   getSessions(projectPaths: readonly string[], options?: SessionScopeOptions): Promise<ScopedSession[]>;
   withSessionScope<T>(projectPaths: readonly string[], operation: (scope: SessionScope) => Promise<T>, options?: SessionScopeOptions): Promise<T>;
+  /** Rescan and publish the project catalogue after background checkout changes. */
+  refreshProjects(): Promise<void>;
   /** Available to handlers after server readiness, not during plugin setup. */
   getSession(sessionId: string): Promise<{ projectPath: string; sessionPath?: string; saved: boolean; status: "idle" | "running" | "blocked" }>;
   sessionKey(sessionId: string): Promise<string>;
@@ -123,6 +125,7 @@ function createPluginServices(resources: ServerResources): ServerPluginServices 
       if (!resources.transport) throw new Error("Server application is not ready.");
       return resources.transport.withSessionScope(projectPaths, operation, options);
     },
+    refreshProjects: async () => { await resources.transport?.refreshProjects(); },
     sessionKey: async sessionId => {
       if (!resources.transport) throw new Error("Server application is not ready.");
       return resources.transport.sessionKey(sessionId);
