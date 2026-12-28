@@ -2,7 +2,12 @@ import { defineRemoteContract } from "@manuelselch/pi-sdk/plugins";
 import { z } from "zod";
 
 export const task = z.object({ id: z.string(), ticket: z.string(), title: z.string() });
-const runEvidence = { approved: z.boolean().optional(), localVerification: z.enum(["executed", "reused"]).optional() };
+export const checkSummary = z.object({
+  mode: z.enum(["task", "incremental", "full"]),
+  suites: z.array(z.object({ name: z.string(), status: z.enum(["passed", "failed", "reused", "skipped", "not-run"]) })),
+});
+export type CheckSummary = z.infer<typeof checkSummary>;
+const runEvidence = { approved: z.boolean().optional(), localChecks: checkSummary.optional() };
 export const phases = ["Queued", "Implementing", "Merge", "Local checks", "Approval", "Push", "CI on main", "Done"] as const;
 export const boardSchema = z.object({
   status: z.enum(["unconfigured", "other-repo", "ready", "unavailable"]),

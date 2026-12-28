@@ -1,6 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { z } from "zod";
 import { createCoordinator, type Ports } from "../coordinator.js";
+import type { CheckSummary } from "../../contract.js";
 import type { Run } from "../state.js";
 
 function resultGate<T>() {
@@ -9,11 +10,13 @@ function resultGate<T>() {
   return { promise, resolve };
 }
 
+const passed = { ok: true, detail: "", configFingerprint: "configured", summary: { mode: "task", suites: [{ name: "unit", status: "passed" }] } satisfies CheckSummary };
+
 function fixture() {
   let status = "todo";
   let assigneeId = "factory";
   const runs: Run[] = [];
-  const checked = vi.fn<Ports["check"]>().mockResolvedValue({ ok: true, detail: "" });
+  const checked = vi.fn<Ports["check"]>().mockResolvedValue(passed);
   const push = vi.fn<Ports["push"]>().mockResolvedValue("accepted");
   const ci = vi.fn<Ports["ci"]>().mockResolvedValue({ outcome: "green" });
   const inspect = vi.fn<Ports["inspect"]>().mockResolvedValue("-old\n+new");
@@ -295,7 +298,7 @@ test.each(["moved", "changed"] as const)("revalidates a saved candidate before r
 
 test("repairs locally then waits across a restart for approval before any push", async () => {
   const f = fixture();
-  f.checked.mockResolvedValueOnce({ ok: false, detail: "unit failed" });
+  f.checked.mockResolvedValueOnce({ ...passed, ok: false, detail: "unit failed", summary: { mode: "task", suites: [{ name: "unit", status: "failed" }] } });
   await f.start(12);
   expect(f.checked).toHaveBeenCalledTimes(2);
   expect(f.push).not.toHaveBeenCalled();
@@ -319,7 +322,7 @@ test.each([false, true])("a moved base keeps run approval with reused=%s", async
   const revision = await f.approve();
   f.push.mockResolvedValueOnce("moved");
   f.ports.integrate = async () => ({ kind: "ready", candidate: { sha: "rebuilt", base: "advanced" } });
-  f.checked.mockResolvedValueOnce({ ok: true, detail: "", reused });
+  f.checked.mockResolvedValueOnce({ ...passed, summary: { mode: "incremental", suites: [{ name: "unit", status: reused ? "reused" : "passed" }] } });
   f.ci.mockResolvedValue({ outcome: "waiting" });
 
   await f.tick(3);
@@ -329,11 +332,11 @@ test.each([false, true])("a moved base keeps run approval with reused=%s", async
   expect(f.checked).toHaveBeenCalledTimes(2);
   expect(f.runs[0]?.approval?.revision).toBe(revision);
   expect(await f.control.decide("id", revision)).toBe(false);
-  expect(f.control.board().active[0]).toMatchObject({ approved: true, localVerification: reused ? "reused" : "executed", phase: "CI on main" });
+  expect(f.control.board().active[0]).toMatchObject({ approved: true, localChecks: { mode: "incremental", suites: [{ name: "unit", status: reused ? "reused" : "passed" }] }, phase: "CI on main" });
   expect(f.ci).toHaveBeenCalledWith("rebuilt", expect.any(AbortSignal));
 });
 
-test.each([false, true])("a conflict clears reusable verification and keeps approval (scope expansion: %s)", async expanded => {
+test.each([false, true])("a conflict preserves the last successful comparison base and keeps approval (scope expansion: %s)", async expanded => {
   const f = fixture();
   await f.start(8);
   const revision = await f.approve();
@@ -342,8 +345,8 @@ test.each([false, true])("a conflict clears reusable verification and keeps appr
     .mockResolvedValueOnce({ kind: "conflict" })
     .mockResolvedValue({ kind: "ready", candidate: { sha: "resolved", base: "advanced" } });
   f.checked.mockImplementationOnce(async (_path, _candidate, run) => {
-    expect(run.localCheck).toBeUndefined();
-    return expanded ? { kind: "scope" } : { ok: true, detail: "" };
+    expect(run.localCheck).toMatchObject({ sha: "candidate", summary: passed.summary });
+    return expanded ? { kind: "scope" } : { ...passed, summary: { mode: "incremental", suites: [...passed.summary.suites] } };
   });
   f.ci.mockResolvedValue({ outcome: "waiting" });
 
@@ -353,7 +356,7 @@ test.each([false, true])("a conflict clears reusable verification and keeps appr
   expect(f.runs[0]?.approval?.revision).toBe(revision);
   expect(f.push).toHaveBeenCalledTimes(expanded ? 1 : 2);
   if (expanded) expect(f.control.board().active[0]).toMatchObject({ approved: true, issue: "review", reason: expect.stringContaining("outside the reviewed scope") });
-  else expect(f.control.board().active[0]).toMatchObject({ approved: true, localVerification: "executed", phase: "CI on main" });
+  else expect(f.control.board().active[0]).toMatchObject({ approved: true, localChecks: { mode: "incremental", suites: passed.summary.suites }, phase: "CI on main" });
 });
 
 test("an edited worktree cannot be approved and stops for inspection", async () => {
@@ -399,7 +402,7 @@ test("feedback reopens the existing session and requires another approval", asyn
   expect(f.push).not.toHaveBeenCalled();
 });
 
-test("red main CI repairs with full local checks and waits for green on the repaired commit", async () => {
+test("red main CI repairs from the last successful local check and waits for green on the repaired commit", async () => {
   const f = fixture();
   f.ci.mockResolvedValueOnce({ outcome: "red", url: "https://github.com/test/repo/actions/runs/10", detail: "browser suite failed" });
   const requests: string[] = [];
@@ -409,6 +412,10 @@ test("red main CI repairs with full local checks and waits for green on the repa
   const old = await f.approve();
   f.ports.integrate = async () => ({ kind: "ready", candidate: { sha: "repair", base: "candidate" } });
   f.ci.mockResolvedValue({ outcome: "waiting" });
+  f.checked.mockImplementationOnce(async (_path, _candidate, run) => {
+    expect(run.localCheck).toMatchObject({ sha: "candidate", summary: passed.summary });
+    return { ...passed, summary: { mode: "incremental", suites: [...passed.summary.suites] } };
+  });
 
   await f.tick(12);
   expect(f.status()).toBe("doing");
@@ -638,7 +645,7 @@ test("cancelling running local checks stops that pipeline and never requests app
   f.checked.mockImplementationOnce(async (_path, _candidate, _run, signal) => {
     started.resolve(signal!);
     await new Promise<void>(resolve => signal!.addEventListener("abort", () => resolve(), { once: true }));
-    return { ok: false, detail: "Aborted" };
+    return { ...passed, ok: false, detail: "Aborted", summary: { mode: "task", suites: [{ name: "unit", status: "failed" }] } };
   });
   await f.start(3);
   const tick = f.control.tick();

@@ -48,10 +48,12 @@ test("approval is available only through the revision-bound candidate review", a
 });
 
 test("the owning transcript shows paused recovery and separates approval from verification", () => {
-  render(sessionView({ ...run, issue: "paused", approved: true, localVerification: "reused" }));
+  render(sessionView({ ...run, issue: "paused", approved: true, localChecks: {
+    mode: "incremental", suites: [{ name: "unit", status: "passed" }, { name: "lint", status: "reused" }, { name: "browser", status: "skipped" }],
+  } }));
   expect(screen.getByText(/Paused — continue in session/)).toBeDefined();
   expect(screen.getByText("Run approved")).toBeDefined();
-  expect(screen.getByText("Local checks reused from an earlier base")).toBeDefined();
+  expect(screen.getByText("Local checks (changes since the last successful check): Ran (passed): unit; Reused (unaffected, previously passed): lint; Skipped (unaffected): browser")).toBeDefined();
   expect(screen.queryByRole("button", { name: "Review candidate" })).toBeNull();
 });
 
@@ -64,6 +66,7 @@ test("a saved pre-push check handoff offers retry, not push approval", async () 
   expect(await screen.findByText("Could not queue local checks.")).toBeDefined();
   expect(refresh).toHaveBeenCalledOnce();
   expect(screen.queryByRole("button", { name: "Review candidate" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Approve run" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Local log" })).toBeNull();
 });
 
