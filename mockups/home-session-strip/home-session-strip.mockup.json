@@ -1,0 +1,14 @@
+{
+  "label": "Pi Make Home: Sessions above Factory",
+  "revision": "2",
+  "status": "approved",
+  "approvedVariant": "session-strip",
+  "pinned": true,
+  "variants": [{ "value": "session-strip", "label": "Sessions above Factory" }],
+  "states": [
+    { "value": "mixed", "label": "Independent and Factory sessions" },
+    { "value": "factory-only", "label": "Only Factory sessions" },
+    { "value": "later-only", "label": "Independent session deferred" }
+  ],
+  "toggles": []
+}

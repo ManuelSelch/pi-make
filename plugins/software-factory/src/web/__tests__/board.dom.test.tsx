@@ -5,11 +5,9 @@ import type { PiClient } from "@manuelselch/pi-sdk";
 import type { PluginUIHost } from "@manuelselch/pi-sdk/plugins";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Board } from "../../contract.js";
-import { FactoryHomeBoard } from "../HomeBoard.js";
 import { FactorySessionRun } from "../SessionRun.js";
 
 const run = { id: "one", ticket: "TASK-1", title: "Update filters", phase: "Implementing", since: Date.now(), sessionId: "pi-session" } as const;
-const board = (active: Board["active"]): Board => ({ status: "ready", branch: "main", queue: [], recent: [], active });
 const hostWith = (methods: Record<string, unknown>) => ({
   request: async (invoke: (client: PiClient) => unknown) => invoke({ plugin: () => methods } as unknown as PiClient),
 }) as Pick<PluginUIHost, "request"> as PluginUIHost;
@@ -61,12 +59,10 @@ test("a saved pre-push check handoff offers retry, not push approval", async () 
   expect(screen.queryByRole("button", { name: "Local log" })).toBeNull();
 });
 
-test("cancel and remove are separate confirmations and cancelled history links to the session", async () => {
+test("cancelling from the transcript requires confirmation", async () => {
   const cancel = vi.fn().mockResolvedValue(true);
-  const runAction = vi.fn().mockResolvedValue(true);
-  const openSession = vi.fn();
   const active = { ...run, phase: "Approval" as const, issue: "approval" as const };
-  const { rerender } = render(sessionView(active, hostWith({ "cancel-run": cancel })));
+  render(sessionView(active, hostWith({ "cancel-run": cancel })));
   fireEvent.click(screen.getByRole("button", { name: `Run actions: ${run.ticket}` }));
   expect(screen.queryByRole("menuitem", { name: "Remove from history" })).toBeNull();
   fireEvent.click(screen.getByRole("menuitem", { name: "Cancel run" }));
@@ -79,23 +75,5 @@ test("cancel and remove are separate confirmations and cancelled history links t
   dialog = within(screen.getByRole("dialog", { name: "Cancel run?" }));
   fireEvent.click(dialog.getByRole("button", { name: "Cancel run" }));
   expect(cancel).toHaveBeenLastCalledWith({ sessionId: "pi-session", id: run.id });
-  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-
-  const repo = { repositoryId: "alpha", repository: "example/alpha", board: { ...board([]), recent: [{ id: run.id, ticket: run.ticket, title: run.title, since: 0, outcome: "cancelled" as const, sessionPath: "/saved", pushOutcome: "published" as const, canRestart: true }] } };
-  rerender(<MantineProvider env="test"><FactoryHomeBoard snapshot={{ status: "ready", repositories: [repo] }} runAction={runAction}
-    openSession={openSession} openReview={vi.fn()} reloadQueue={vi.fn()} retryChecks={vi.fn()}/></MantineProvider>);
-  fireEvent.click(screen.getByRole("button", { name: /Run history/ }));
-  expect(screen.getByText("Cancelled")).toBeDefined();
-  expect(screen.getByText("Push reached main. Remote CI was not stopped.")).toBeDefined();
-  fireEvent.click(screen.getByRole("button", { name: `Open session: ${run.ticket}` }));
-  expect(openSession).toHaveBeenCalledWith(expect.objectContaining({ sessionPath: "/saved" }));
-  fireEvent.click(screen.getByRole("button", { name: /Run actions: .*TASK-1/ }));
-  expect(screen.queryByRole("menuitem", { name: "Cancel run" })).toBeNull();
-  expect(screen.getByRole("menuitem", { name: "Restart run" })).toBeDefined();
-  fireEvent.click(screen.getByRole("menuitem", { name: "Remove from history" }));
-  expect(runAction).not.toHaveBeenCalled();
-  dialog = within(screen.getByRole("dialog", { name: "Remove from history?" }));
-  fireEvent.click(dialog.getByRole("button", { name: "Remove from history" }));
-  expect(runAction).toHaveBeenCalledWith(repo, "remove-run", run.id);
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 });

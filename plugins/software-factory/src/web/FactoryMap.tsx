@@ -2,10 +2,10 @@ import { UnstyledButton } from "@mantine/core";
 import { useId } from "react";
 import type { Board } from "../contract.js";
 
-export const stations = ["Implement", "Sync branch", "Local checks", "Approval", "Push / CI", "Done"] as const;
+export const stations = ["Implement", "Sync branch", "Local checks", "Approval", "Push / CI"] as const;
 export type Station = (typeof stations)[number];
 const phaseStation: Record<Board["active"][number]["phase"], Station> = {
-  Queued: "Implement", Implementing: "Implement", Merge: "Sync branch", "Local checks": "Local checks", Approval: "Approval", Push: "Push / CI", "CI on main": "Push / CI", Done: "Done",
+  Queued: "Implement", Implementing: "Implement", Merge: "Sync branch", "Local checks": "Local checks", Approval: "Approval", Push: "Push / CI", "CI on main": "Push / CI", Done: "Push / CI",
 };
 export const runStation = (run: Board["active"][number]) => run.returnedFrom ? "Implement" : phaseStation[run.phase];
 export const returnLabels = { Merge: "Merge conflict", "Local checks": "Fixing local checks", Approval: "Changes requested", "CI on main": "Fixing CI failure" };
@@ -22,11 +22,13 @@ export function FactoryMap({ counts, filter, onFilter, returnedFrom, located }: 
   const top = centerY - cardHeight / 2, bottom = centerY + cardHeight / 2;
   const repair = (from: number) => `M${from} ${bottom}V${reworkY - 10}Q${from} ${reworkY} ${from - 10} ${reworkY}H85Q75 ${reworkY} 75 ${reworkY - 10}V${bottom + 3}`;
   const targetMoved = (from: number) => `M${from} ${top}V44Q${from} 34 ${from - 10} 34H235Q225 34 225 44V${top - 3}`;
-  return <section className="sf-map-scroll" aria-label="Factory map" tabIndex={0}>
+  return <section className="sf-map-scroll" aria-label="Factory map" aria-description="Runs exit as Done after successful CI." tabIndex={0}>
     <div className="sf-map" style={{ aspectRatio: `${width} / ${height}` }}>
       <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true" focusable="false">
         <defs>{(["forward", "back", "selected"] as const).map(kind => <marker key={kind} id={`${marker}-${kind}`} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path className={`sf-edge-tip ${kind}`} d="M1 1L7 4L1 7"/></marker>)}</defs>
         {stations.slice(0, -1).map((station, index) => <path key={station} className="sf-edge forward" d={`M${x(station) + cardWidth / 2} ${centerY}H${x(stations[index + 1]!) - cardWidth / 2 - 3}`} markerEnd={`url(#${marker}-forward)`}/>)}
+        <path className="sf-edge forward" d={`M${x("Push / CI") + cardWidth / 2} ${centerY}H800`} markerEnd={`url(#${marker}-forward)`}/>
+        <text x="810" y={centerY} dominantBaseline="middle">Done</text>
         <path className="sf-edge forward sf-edge-optional" d={targetMoved(x("Push / CI"))} markerEnd={`url(#${marker}-forward)`}/>
         <path className="sf-edge forward sf-edge-optional" d={`M${x("Local checks")} ${top}V44Q${x("Local checks")} 34 ${x("Local checks") - 10} 34`}/>
         <text x="450" y="23" textAnchor="middle">Target branch moved</text>

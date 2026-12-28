@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { Board, HomeBoard } from "../../contract.js";
 import { FactoryHomeBoard } from "../HomeBoard.js";
+import { claimedFactorySessions } from "../index.js";
 
 const run = { id: "same-id", ticket: "TASK-1", title: "Update filters", phase: "Approval", since: 0, issue: "approval" } as const;
 function repo(name: string, active: Board["active"], status: Board["status"] = "ready"): HomeBoard["repositories"][number] {
@@ -35,7 +36,8 @@ test("counts runs on one graph and filters the lists without changing the map", 
   const syncButton = within(graph).getByRole("button", { name: "Filter by Sync branch (1 run)" });
   expect(within(graph).queryByText("TASK-2")).toBeNull();
   expect(screen.getByRole("region", { name: "Queued" })).toBeDefined();
-  expect(screen.getByRole("region", { name: "Run history" })).toBeDefined();
+  expect(screen.queryByRole("region", { name: "Run history" })).toBeNull();
+  expect(screen.queryByText("Finished task")).toBeNull();
   fireEvent.click(syncButton);
   expect(syncButton.getAttribute("aria-pressed")).toBe("true");
   expect(screen.getByRole("article", { name: "example/alpha TASK-2" })).toBeDefined();
@@ -46,9 +48,11 @@ test("counts runs on one graph and filters the lists without changing the map", 
   expect(screen.queryByRole("article", { name: "example/alpha TASK-2" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
   expect(screen.getAllByRole("article")).toHaveLength(3);
-  fireEvent.click(within(graph).getByRole("button", { name: "Filter by Done (1 run)" }));
-  expect(screen.getByText("Finished task")).toBeDefined();
-  expect(screen.queryByRole("region", { name: "Active runs" })).toBeNull();
+  expect(within(graph).queryByRole("heading", { name: "Done" })).toBeNull();
+  expect(within(graph).getByText("Done").tagName).toBe("text");
+  expect(within(graph).queryByRole("button", { name: /Filter by Done/ })).toBeNull();
+  fireEvent.click(screen.getByRole("combobox", { name: "Status" }));
+  expect(screen.queryByRole("option", { name: "Run history" })).toBeNull();
 });
 
 test("opens the owning session and retains retries and replies without a session link", async () => {
@@ -64,6 +68,24 @@ test("opens the owning session and retains retries and replies without a session
   expect(await screen.findByText("Could not queue local checks.")).toBeDefined();
   expect(retryChecks).toHaveBeenCalledWith(alpha, retryRun);
   expect(screen.getByText("Reply queued")).toBeDefined();
+});
+
+test("claims only reachable active sessions from ready repositories", () => {
+  const alpha = repo("alpha", [
+    { ...run, id: "live", sessionId: "live-runtime" },
+    { ...run, id: "saved", sessionPath: "/saved/factory.jsonl" },
+    { ...run, id: "stale", sessionId: "stale-runtime" },
+  ]);
+  alpha.board.recent = [{ ...run, id: "finished", outcome: "done", sessionPath: "/saved/finished.jsonl" }];
+  const offline = repo("offline", [{ ...run, sessionPath: "/saved/offline.jsonl" }], "unavailable");
+  const host = { sessions: [{ sessionId: "live-runtime", status: "idle" as const }], openSavedSession: vi.fn() };
+  const snapshot = { status: "ready" as const, repositories: [alpha, offline] };
+  expect(claimedFactorySessions(snapshot, host)).toEqual([
+    { sessionId: "live-runtime", sessionPath: undefined },
+    { sessionId: undefined, sessionPath: "/saved/factory.jsonl" },
+  ]);
+  expect(claimedFactorySessions({ ...snapshot, status: "unavailable" }, host)).toEqual([]);
+  expect(claimedFactorySessions(snapshot, { sessions: [], openSavedSession: undefined })).toEqual([]);
 });
 
 test("reloads only the selected repository and shows a retryable failure", async () => {

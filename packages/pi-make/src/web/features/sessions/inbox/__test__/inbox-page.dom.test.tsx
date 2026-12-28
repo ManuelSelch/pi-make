@@ -15,6 +15,20 @@ const props = (): InboxPageProps => ({
   pending: false, laterOpen: false, onLaterToggle: vi.fn(), onOpen: vi.fn(), onPark: vi.fn(), onArchive: vi.fn(),
 });
 
+it("keeps the Home session strip compact and retains Later actions", () => {
+  const p = props();
+  const ready = Array.from({ length: 4 }, (_, n) => ({ ...p.rows[1]!, key: `ready-${n}`, title: `Ready ${n}` }));
+  render(<MantineProvider><InboxPage {...p} compact rows={ready}/></MantineProvider>);
+  expect(screen.getByRole("heading", { name: "Sessions" })).toBeDefined();
+  expect(screen.getByRole("tab", { name: /Ready/, selected: true })).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Open Ready 3" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show all 4" }));
+  expect(screen.getByRole("button", { name: "Open Ready 3" })).toBeDefined();
+  fireEvent.click(screen.getByRole("tab", { name: /Later/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Resume Parked" }));
+  expect(p.onOpen).toHaveBeenCalledWith(p.later[0], true);
+});
+
 it("shows Blocked and Ready cards and keeps Working and Later collapsed", () => {
   const p = props();
   render(<MantineProvider><InboxPage {...p} /></MantineProvider>);

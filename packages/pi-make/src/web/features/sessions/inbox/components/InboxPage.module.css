@@ -9,6 +9,12 @@
   --muted: var(--mantine-color-dimmed);
   display: grid; gap: 11px; container-type: inline-size;
 }
+.compact { gap: 8px; }
+.compactTitle { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 15px; font-weight: 700; }
+.compactTitle svg { color: var(--muted); }
+.compactTabs { padding-inline: 8px; }
+.compactTabs button { padding: 8px; font-size: 13px; font-weight: 650; }
+.compactMore { margin: 6px 9px; }
 .section {
   --status: var(--mantine-color-green-6);
   min-width: 0; overflow: hidden;

@@ -55,6 +55,16 @@ export interface PluginSidePanelTabs {
   keep?(id: string): void;
 }
 
+export interface PluginHomeSessionLink {
+  readonly sessionId?: string;
+  readonly sessionPath?: string;
+}
+
+export interface PluginHomeSectionProps {
+  /** Sessions reachable from this contribution; exclude exact matches from Home's inbox only. */
+  setClaimedSessions(links: readonly PluginHomeSessionLink[]): void;
+}
+
 export type PluginUIContribution<View> = {
   readonly id: string;
 } & ({
@@ -86,7 +96,7 @@ export type PluginUIContribution<View> = {
   readonly placement: "home.section";
   /** Full-width lead content above session activity. */
   readonly layout?: "lead";
-  Component(): View;
+  Component(props: PluginHomeSectionProps): View;
 } | {
   /** Live session controls after transcript messages, before the scroll anchor. */
   readonly placement: "session.transcript-end";

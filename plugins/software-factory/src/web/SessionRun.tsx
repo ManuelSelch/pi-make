@@ -23,8 +23,8 @@ export function FactorySessionRun({ snapshot, host, sessionId, refresh }: { snap
       <Group justify="space-between" align="start">
         <Group gap="xs" wrap="wrap"><IconRobot size={17} aria-hidden/><Text fw={650} size="sm">Tiny Software Factory</Text>
           <Text c="dimmed" size="xs">{run.ticket}</Text><Text c="dimmed" size="xs">{runStation(run)}</Text></Group>
-        {ready && <RunMenu run={run} submit={async action => {
-          try { return await request(client => client.plugin(factoryContract)[action]({ sessionId, id: run.id })); }
+        {ready && <RunMenu run={run} cancel={async () => {
+          try { return await request(client => client.plugin(factoryContract)["cancel-run"]({ sessionId, id: run.id })); }
           finally { refresh(); }
         }}/>}
       </Group>

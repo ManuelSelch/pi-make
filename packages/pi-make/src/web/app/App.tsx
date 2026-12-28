@@ -99,9 +99,7 @@ function AppContent() {
       <AppShell.Main inert={layout.panelStacked || undefined} style={layout.panelStacked ? {visibility:"hidden"} : undefined} ml={workspaceLeft} w={`calc(100% - ${workspaceLeft} - ${panelWidth}px)`} pb={home ? 0 : footerHeight + FOOTER_GAP} h={home ? `calc(100dvh - ${headerHeight}px)` : undefined}>
         <InboxNoticeContainer />
         {home ? (
-          <Home commands={homeCommands} tabs={homeTabs} sections={homeSections}>
-            <InboxPageContainer />
-          </Home>
+          <Home commands={homeCommands} tabs={homeTabs} sections={homeSections} renderActivity={options => <InboxPageContainer {...options} />}/>
         ) : (
           <MessageListContainer footerHeight={footerHeight + FOOTER_GAP} />
         )}
