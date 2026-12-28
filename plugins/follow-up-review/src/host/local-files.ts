@@ -77,6 +77,13 @@ function historical(cwd: string) {
   return { project, worktree: parts.slice(0, index + 3).join(sep) };
 }
 
+function siblingLayout(cwd: string) {
+  const parts = resolve(cwd).split(sep);
+  const index = parts.findLastIndex((part, i) => part.endsWith("-worktrees") && part.length > "-worktrees".length && !!parts[i + 1]);
+  if (index < 0) return undefined;
+  return { candidate: join(parts.slice(0, index).join(sep) || sep, parts[index]!.slice(0, -"-worktrees".length)), worktree: parts.slice(0, index + 2).join(sep) };
+}
+
 export function createCheckoutLookup() {
   let known = new Map<string, Checkout | null>();
   return async (cwds: string[], refresh: boolean): Promise<Map<string, Checkout>> => {
@@ -88,7 +95,27 @@ export function createCheckoutLookup() {
       const name = basename(project);
       byName.set(name, byName.has(name) ? null : project);
     }
-    return new Map(fresh.map(([cwd, value]) => {
+    // A retired <repo>-worktrees/<branch> belongs to the exact sibling repo, not any repo sharing a basename.
+    const roots = new Map<string, Promise<string | null>>();
+    const linked = await mapLocal(fresh, async ([cwd, value]) => {
+      if (value) return undefined;
+      const layout = cwd && siblingLayout(cwd);
+      if (!layout || await stat(layout.worktree).catch(() => undefined)) return undefined;
+      let verified = roots.get(layout.candidate);
+      if (!verified) {
+        verified = (async () => {
+          const real = await realpath(layout.candidate).catch(() => null);
+          const git = real && await checkout(real);
+          return git && git.project === real && git.worktree === real ? real : null;
+        })();
+        roots.set(layout.candidate, verified);
+      }
+      const project = await verified;
+      return project ? { project, worktree: layout.worktree } : undefined;
+    });
+    return new Map(fresh.map(([cwd, value], index) => {
+      const retired = linked[index];
+      if (retired) return [cwd, retired];
       if (value) return [cwd, value];
       const fallback = historical(cwd);
       // Like Activity, merge retired managed worktrees only when the name is unambiguous.

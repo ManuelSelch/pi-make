@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { actionLabels, replyLabels, type LocalOverview, type PreparedEpisode } from "../insights-contract.js";
 import { createCheckoutLookup, discoverSessions, mapLocal, type Checkout } from "./local-files.js";
 import { readLocalSession, type LocalSession } from "./local-turns.js";
+import type { AnalysisObservation } from "./insights-analysis.js";
 
 const RULE_VERSION = "local-v1";
 const DAYS = 30;
@@ -56,7 +57,7 @@ function originalsFirst(sessions: LocalSession[]) {
   return ordered;
 }
 
-type Result = { overview: LocalOverview; episodes: PreparedEpisode[] };
+type Result = { overview: LocalOverview; episodes: PreparedEpisode[]; observations: AnalysisObservation[] };
 type Checkouts = Map<string, Checkout>;
 interface LocalIndex { sessions: LocalSession[]; checkouts: Checkouts }
 
@@ -70,6 +71,7 @@ function summarize(sessions: LocalSession[], checkouts: Checkouts, project: stri
   };
   const seen = new Set<string>();
   const cases: { at: number; episode: PreparedEpisode }[] = [];
+  const observations: { at: number; value: AnalysisObservation }[] = [];
   // Each persisted user entry belongs to every scope containing a copy, but only once per scope.
   for (const session of originalsFirst(active.filter(session => project === null || key(checkouts.get(session.cwd)!.project) === project))) {
     const checkout = checkouts.get(session.cwd)!;
@@ -93,19 +95,19 @@ function summarize(sessions: LocalSession[], checkouts: Checkouts, project: stri
       }
       current.range.daily[slot - DAYS]!++;
       const match = prompt.match;
-      if (!match) continue;
-      overview.replies[match.action]!.counts[match.reply]!++;
-      if (!match.evidence) continue;
+      if (match) overview.replies[match.action]!.counts[match.reply]!++;
+      if (!match?.evidence && !prompt.observation) continue;
       const source = `${pathToFileURL(session.file).href}#L${prompt.line}`;
       if (source.length > 4096) continue;
-      cases.push({ at: prompt.at, episode: {
-        id: `episode:${hash(prompt.id)}`, date, title: actionLabels[match.action], project: projectLabel, worktree, session: sessionLabel, source,
-        evidence: match.evidence.map(row => ({ ...row })),
+      const identity = { id: `episode:${hash(prompt.id)}`, date, project: projectLabel, worktree, session: sessionLabel, source };
+      if (prompt.observation) observations.push({ at: prompt.at, value: { ...identity, ...prompt.observation, matched: !!match } });
+      if (match?.evidence) cases.push({ at: prompt.at, episode: {
+        ...identity, title: actionLabels[match.action], evidence: match.evidence.map(row => ({ ...row })),
       } });
     }
   }
   cases.sort((a, b) => b.at - a.at || a.episode.id.localeCompare(b.episode.id));
-  return { overview, episodes: cases.map(({ episode }) => episode) };
+  return { overview, episodes: cases.map(({ episode }) => episode), observations: observations.sort((a, b) => a.at - b.at).map(item => item.value) };
 }
 
 interface CachedSession {
@@ -150,6 +152,10 @@ export function createInsightsSource(options: { agentDir?: string; clock?: () =>
   }
 
   return {
+    async projectFor(cwd: string) {
+      const checkout = (await createCheckoutLookup()([cwd], true)).get(cwd)!;
+      return key(checkout.project);
+    },
     async scan(project: string | null, refresh = false): Promise<Result> {
       const now = clock();
       const days = calendar(now);

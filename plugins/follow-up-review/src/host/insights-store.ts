@@ -2,6 +2,7 @@ import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, open
 import { dirname, isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Finding, ModelIdentity, ReviewJob } from "../insights-contract.js";
+import type { Feedback, Signal } from "../analysis-contract.js";
 
 type Verdict = Pick<Finding, "outcome" | "pattern">;
 type SavedVerdict = Verdict & ModelIdentity;
@@ -42,6 +43,10 @@ export function openInsightsStore(path: string) {
         total INTEGER NOT NULL, completed INTEGER NOT NULL, failed INTEGER NOT NULL
       ) STRICT;
       CREATE UNIQUE INDEX IF NOT EXISTS one_running_job ON jobs(status) WHERE status = 'running';
+      CREATE TABLE IF NOT EXISTS improvement_feedback (
+        project TEXT NOT NULL, signal TEXT NOT NULL, feedback TEXT NOT NULL CHECK (feedback IN ('kept', 'dismissed')),
+        PRIMARY KEY (project, signal)
+      ) STRICT;
       -- The path belongs to one host. Opening it after restart never replays requests.
       UPDATE jobs SET status = 'interrupted' WHERE status = 'running';
     `);
@@ -57,7 +62,16 @@ export function openInsightsStore(path: string) {
       status = CASE WHEN completed + failed + 1 = total THEN 'complete' ELSE 'running' END
       WHERE id = ? AND status = 'running'`);
     const interrupt = db.prepare("UPDATE jobs SET status = 'interrupted' WHERE id = ? AND status = 'running'");
+    const feedback = db.prepare("SELECT signal, feedback FROM improvement_feedback WHERE project = ?");
+    const setFeedback = db.prepare(`INSERT INTO improvement_feedback (project, signal, feedback) VALUES (?, ?, ?)
+      ON CONFLICT (project, signal) DO UPDATE SET feedback = excluded.feedback`);
+    const clearFeedback = db.prepare("DELETE FROM improvement_feedback WHERE project = ? AND signal = ?");
     return {
+      feedback: (project: string) => new Map(feedback.all(project).map(row => [row.signal as Signal, row.feedback as Feedback])),
+      setFeedback: (project: string, signal: Signal, value: Feedback | null) => {
+        if (value) setFeedback.run(project, signal, value);
+        else clearFeedback.run(project, signal);
+      },
       latest: (id: string, fingerprint: string) => latest.get(id, fingerprint) as SavedVerdict | undefined,
       has: (id: string, fingerprint: string, model: ModelIdentity) =>
         matching.get(id, fingerprint, model.provider, model.model, model.rubric) !== undefined,

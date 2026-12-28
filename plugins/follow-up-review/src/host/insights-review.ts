@@ -16,6 +16,7 @@ type Store = ReturnType<typeof openInsightsStore>;
 type Candidate = { episode: Episode; evidence: EvidenceRow[]; fingerprint: string };
 type Job = { id: string; abort: AbortController };
 type Summary = Omit<ReviewOverview, "available" | "message" | "job">;
+type ReviewHandlers = Omit<InsightsHandlers, "local" | "analysis">;
 
 const limit = 40;
 const pageSize = 25;
@@ -45,12 +46,13 @@ function priority({ evidence }: Candidate) {
   return 2;
 }
 
-function selectBatch(candidates: Candidate[]) {
+function selectBatch(candidates: Candidate[], size: number) {
   const ranked = [0, 1, 2].map(rank => candidates.filter(entry => priority(entry) === rank));
   // Reserve space for ordinary and unclear replies: this is a targeted sample, not a population rate.
-  const selected = [...ranked[0]!.slice(0, 30), ...ranked[1]!.slice(0, 5), ...ranked[2]!.slice(0, 5)];
+  const reserve = size >= 3 ? Math.max(1, Math.floor(size / 8)) : 0;
+  const selected = [...ranked[0]!.slice(0, size - 2 * reserve), ...ranked[1]!.slice(0, reserve), ...ranked[2]!.slice(0, reserve)];
   const included = new Set(selected);
-  return [...selected, ...ranked.flat().filter(entry => !included.has(entry))].slice(0, limit);
+  return [...selected, ...ranked.flat().filter(entry => !included.has(entry))].slice(0, size);
 }
 
 function savedFindings(store: Store, candidates: Candidate[]): Finding[] {
@@ -107,7 +109,7 @@ function safePattern(pattern: string | null, evidence: EvidenceRow[]) {
   return label;
 }
 
-export function createInsightsReview(options: Options): { close(): void; handlers: Omit<InsightsHandlers, "local"> } {
+export function createInsightsReview(options: Options): { close(): void; feedbackFor: Store["feedback"]; handlers: ReviewHandlers } {
   let closed = false;
   let store: Store | undefined;
   let active: Job | undefined;
@@ -179,7 +181,13 @@ export function createInsightsReview(options: Options): { close(): void; handler
       resetStorage();
       coverage.clear();
     },
+    feedbackFor(project) { return storage().feedback(project); },
     handlers: {
+      async feedback({ project, signal, value }) {
+        if (closed) return fail(closedError);
+        try { storage().setFeedback(project, signal, value); return ok(null); }
+        catch { resetStorage(); return fail(storageError); }
+      },
       async review({ project }) {
         if (closed) return fail(closedError);
         let entries: Candidate[] | undefined;
@@ -204,7 +212,7 @@ export function createInsightsReview(options: Options): { close(): void; handler
         message ??= model ? null : unavailable;
         return ok(structuredClone({ ...summary, available: message === null, message, job: lastJob }));
       },
-      async prepare({ project }) {
+      async prepare({ project, limit: size = limit }) {
         if (closed) return fail(closedError);
         if (active) return fail(busy);
         pending = undefined;
@@ -224,7 +232,7 @@ export function createInsightsReview(options: Options): { close(): void; handler
         try {
           const db = storage();
           const fresh = entries.filter(entry => !db.has(entry.episode.id, entry.fingerprint, model));
-          const selected = selectBatch(fresh);
+          const selected = selectBatch(fresh, size);
           const id = selected.length ? randomUUID() : null;
           if (id) pending = { id, model, entries: selected, expiresAt: now() + 5 * 60_000 };
           return ok({ id, reused: entries.length - fresh.length, model: { ...model },
@@ -286,10 +294,10 @@ export function createInsightsReview(options: Options): { close(): void; handler
           return fail(storageError);
         }
       },
-      async evidence({ id }) {
+      async evidence({ id, project }) {
         if (closed) return fail(closedError);
         let entries: Candidate[];
-        try { entries = await candidates(null, true); } catch { return fail(scanError); }
+        try { entries = await candidates(project ?? null, true); } catch { return fail(scanError); }
         if (closed) return fail(closedError);
         const entry = entries.find(item => item.episode.id === id);
         try {

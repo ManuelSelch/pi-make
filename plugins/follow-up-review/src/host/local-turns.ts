@@ -1,6 +1,7 @@
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import type { EvidenceRow } from "../insights-contract.js";
+import { isFactorySetup, proposalKind, reviewDecision, type Proposal } from "./insights-analysis.js";
 
 // Order matches actionLabels and replyLabels. Reply categories describe words, not verdicts.
 type Action = 0 | 1 | 2;
@@ -14,6 +15,7 @@ export interface Prompt {
   at: number;
   line: number;
   match?: { action: Action; reply: Reply; evidence?: EvidenceRow[] };
+  observation?: { request: string; assistant: string; reply: string; proposal?: Proposal };
 }
 export interface LocalSession {
   file: string;
@@ -29,6 +31,9 @@ interface Turn {
   rows?: EvidenceRow[];
   match?: Match;
   checks?: string[];
+  response?: string;
+  responseId?: string;
+  cycle?: Omit<Proposal, "decision">;
 }
 
 const MAX_TEXT = 960;
@@ -89,7 +94,7 @@ function isCheck(name: string, args?: Json) {
     /^(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:test|lint|typecheck|build|verify)(?=[:\s]|$)|(?:npx\s+)?(?:vitest|jest|pytest|tsc|eslint)\b|(?:cargo|go)\s+test\b|git\s+diff\s+--check\b)/.test(command.trim());
 }
 
-function agentStep(previous: Turn, message: Json, role: "assistant" | "toolResult"): Turn {
+function agentStep(previous: Turn, message: Json, role: "assistant" | "toolResult", entryId: string): Turn {
   const body = text(message.content);
   let checks = previous.checks;
   let action = role === "assistant" ? statedAction(body) : undefined;
@@ -110,7 +115,8 @@ function agentStep(previous: Turn, message: Json, role: "assistant" | "toolResul
   const detail = clip([body, ...calls].filter(Boolean).join("\n")) || (role === "toolResult" && action === 2 ? `Result from ${name}` : "");
   if (!detail) return previous;
   const row: EvidenceRow = { role, text: detail };
-  return { request: previous.request, rows: [...(previous.rows ?? []).slice(1 - MAX_AGENT_ROWS), row], checks, match: action === undefined ? previous.match : { action, row } };
+  return { ...previous, ...(role === "assistant" && body && { response: body, responseId: entryId }),
+    rows: [...(previous.rows ?? []).slice(1 - MAX_AGENT_ROWS), row], checks, match: action === undefined ? previous.match : { action, row } };
 }
 
 function observedReply(turn: Turn, followUp: string): Prompt["match"] {
@@ -160,12 +166,22 @@ export async function readLocalSession(file: string, countFrom: number, reviewFr
       if (message?.role === "user") {
         const at = time(message.timestamp) ?? time(entry.timestamp) ?? sessionStart;
         const followUp = text(message.content);
+        const promptId = id ?? `${session.id}:${lineNumber - 1}`;
+        const request = previous.request ?? "", assistant = previous.response ?? "";
+        const setup = isFactorySetup(followUp);
+        const kind = assistant && proposalKind(isFactorySetup(request) ? "" : request, assistant);
+        const cycle = previous.cycle ?? (kind && previous.responseId ? { id: previous.responseId, kind, revised: false, discussed: false } : undefined);
+        const proposal = !setup && cycle && assistant && followUp ? { ...cycle, decision: reviewDecision(followUp, !!kind) } : undefined;
         if (at !== undefined && at >= countFrom) {
-          session.prompts.push({ id: id ?? `${session.id}:${lineNumber - 1}`, at, line: lineNumber, match: at >= reviewFrom ? observedReply(previous, followUp) : undefined });
+          const review = at >= reviewFrom && !setup;
+          session.prompts.push({ id: promptId, at, line: lineNumber, match: review ? observedReply(previous, followUp) : undefined,
+            observation: review && followUp ? { request, assistant, reply: followUp, ...(proposal && { proposal }) } : undefined });
         }
-        next = { request: followUp };
+        next = { request: followUp, cycle: proposal && (proposal.decision === "question" || proposal.decision === "revision")
+          ? { id: proposal.id, kind: proposal.kind, revised: proposal.revised || proposal.decision === "revision", discussed: !!proposal.discussed || proposal.decision === "question" }
+          : undefined };
       } else if (message?.role === "assistant" || message?.role === "toolResult") {
-        next = agentStep(previous, message, message.role);
+        next = agentStep(previous, message, message.role, id ?? `${session.id}:${lineNumber - 1}`);
       }
       if (id) states.set(id, next);
     }

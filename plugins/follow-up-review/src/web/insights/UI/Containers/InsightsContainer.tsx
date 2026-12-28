@@ -1,6 +1,7 @@
 import { Box } from "@mantine/core";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { PluginSidePanelProps, PluginUIHost } from "@manuelselch/pi-sdk/plugins";
+import type { Feedback, Signal } from "../../../../analysis-contract.js";
 import type { LocalOverview } from "../../../../insights-contract.js";
 import { insightsRpc } from "../../App/rpc.js";
 import { useInsightsQuery } from "../../App/use-insights-query.js";
@@ -10,6 +11,7 @@ import { EpisodeConsent } from "../Components/EpisodeConsent.js";
 import { LocalActivity, periodLabel } from "../Components/LocalActivity.js";
 import { Overview } from "../Components/Overview.js";
 import { SavedReview } from "../Components/SavedReview.js";
+import { RepositoryImprovements } from "../Components/RepositoryImprovements.js";
 import { FindingsContainer } from "./FindingsContainer.js";
 import { WorktreeReviewDialog } from "./WorktreeReviewDialog.js";
 
@@ -25,6 +27,20 @@ export function InsightsContainer({ host, active, RefreshAction }: {
   const heading = useRef<HTMLHeadingElement>(null);
   const focusOverview = useRef(false);
   const local = useInsightsQuery(JSON.stringify(project), connected, () => rpc.local({ project, refresh: false }));
+  const [analysisRevision, setAnalysisRevision] = useState(0);
+  const [savingFeedback, setSavingFeedback] = useState(false);
+  const [feedbackError, setFeedbackError] = useState<string>();
+  const analysis = useInsightsQuery(JSON.stringify([project, analysisRevision]), active && connected, () => rpc.analysis({ project }));
+  async function saveFeedback(repository: string, signal: Signal, value: Feedback | null) {
+    setSavingFeedback(true);
+    setFeedbackError(undefined);
+    try {
+      const result = await rpc.feedback({ project: repository, signal, value });
+      if (result.ok) setAnalysisRevision(value => value + 1);
+      else setFeedbackError(result.message);
+    } catch { setFeedbackError("Could not save your feedback. Please try again."); }
+    finally { setSavingFeedback(false); }
+  }
   const consent = useReviewConsent(rpc, project, active && !browse && !worktree, connected);
   const approval = consent.approval?.project === project ? consent.approval : undefined;
   const saved = useReviewOverview(rpc, project, connected, consent.revision, !!approval);
@@ -53,6 +69,8 @@ export function InsightsContainer({ host, active, RefreshAction }: {
         onBack={() => { focusOverview.current = true; setBrowse(false); }} />
         : <Overview project={project} projects={projects.current} onProject={setProject}
           heading={heading} onWorktree={() => { setOpenedWorktree(true); setWorktree(true); }}
+          improvements={<RepositoryImprovements query={analysis} saving={savingFeedback || !connected} feedbackError={feedbackError}
+            onFeedback={(repository, signal, value) => { void saveFeedback(repository, signal, value); }} />}
           local={<LocalActivity query={local} />}
           review={<SavedReview query={saved.query} scope={scope} period={period} connected={connected} job={job}
             preparing={consent.busy === "prepare"} locked={!!consent.busy || !!consent.preview}
