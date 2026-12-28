@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Board, Review } from "../contract.js";
+import type { Board, CheckSummary, Review } from "../contract.js";
 import { defaultWorkerLimit } from "./config.js";
 import type { Report, Run } from "./state.js";
 
@@ -25,7 +25,7 @@ export interface Ports {
   replyNotice(run: Run, message: string): Promise<void>;
   prepareCiRepair?(path: string): Promise<void>;
   integrate(run: Run): Promise<{ kind: "conflict" | "changed" | "rewritten" } | { kind: "ready"; candidate: Candidate }>;
-  check(path: string, candidate: Candidate, run: Run, signal?: AbortSignal): Promise<{ ok: boolean; detail: string; reused?: boolean } | { kind: "busy" | "changed" | "moved" | "scope" }>;
+  check(path: string, candidate: Candidate, run: Run, signal?: AbortSignal): Promise<{ ok: boolean; detail: string; summary: CheckSummary; configFingerprint: string } | { kind: "busy" | "changed" | "moved" | "scope" }>;
   inspect(path: string, candidate: Candidate): Promise<string | null>;
   push(path: string, candidate: Candidate, signal?: AbortSignal): Promise<"accepted" | "moved">;
   published(sha: string): Promise<boolean>;
@@ -37,7 +37,7 @@ const visiblePhase: Partial<Record<Run["step"], Phase>> = {
 const runId = (run: Run) => run.attemptId ?? run.id;
 const ended = (run: Run) => run.step === "done" || run.step === "cancelled";
 const sameCandidate = (a: Candidate, b: Candidate) => a.sha === b.sha && a.base === b.base;
-const verified = (run: Run) => run.candidate && run.localCheck && sameCandidate(run.candidate, run.localCheck);
+const verified = (run: Run) => run.candidate && run.localCheck?.summary && run.localCheck.configFingerprint && sameCandidate(run.candidate, run.localCheck);
 const checkUnavailable = "The approved Pi pipeline could not run. Check its setup and approval.";
 const checkBusy = "The local pipeline is still busy. Retry local checks after the other run finishes.";
 const checkoutChanged = "The worktree changed after the candidate was saved. Inspect it before retrying.";
@@ -104,10 +104,11 @@ export function createCoordinator(ports: Ports) {
     await rejectReply(run, "The task status or assignee changed in Kaneo. No further work was dispatched.");
     return false;
   }
-  async function repair(run: Run, issue: "merge" | "local" | "ci", request: string) {
+  async function repair(run: Run, issue: "merge" | "local" | "ci", request: string, failedCheck?: CheckSummary) {
+    if (failedCheck) run.failedCheck = failedCheck;
     if (run.attempts >= rules.retries) return handoff(run, `Repair limit reached. ${request}`);
     const returnedFrom = issue === "merge" ? "Merge" : issue === "local" ? "Local checks" : "CI on main";
-    await move(run, "implement", { issue, returnedFrom, request, attempts: run.attempts + 1, turn: issue === "merge" ? "merge" : "implement", report: undefined, candidate: undefined, localCheck: undefined });
+    await move(run, "implement", { issue, returnedFrom, request, attempts: run.attempts + 1, turn: issue === "merge" ? "merge" : "implement", report: undefined, candidate: undefined });
   }
   async function act(run: Run, signal: AbortSignal) {
     const interrupted = () => stopped() || signal.aborted;
@@ -242,12 +243,10 @@ export function createCoordinator(ports: Ports) {
           if (result.kind === "scope") return handoff(run, "The repair changed files outside the reviewed scope. Nothing further was pushed.");
           return handoff(run, checkoutChanged);
         }
-        if (!result.ok) return repair(run, "local", `Local checks failed before push. Fix the issue and report ready.\n\n${result.detail}`);
-        const executedOn = result.reused ? run.localCheck?.executedOn : run.candidate;
-        if (!executedOn) return handoff(run, "The earlier local check result is missing. Nothing further was pushed.");
-        const localCheck = { ...run.candidate, executedOn };
-        if (run.approval) return move(run, "push", { localCheck });
-        return move(run, "handoff", { issue: "approval", reviewId: randomUUID(), localCheck });
+        if (!result.ok) return repair(run, "local", `Local checks failed before push. Fix the issue and report ready.\n\n${result.detail}`, result.summary);
+        const localCheck = { ...run.candidate, summary: result.summary, configFingerprint: result.configFingerprint };
+        if (run.approval) return move(run, "push", { localCheck, failedCheck: undefined });
+        return move(run, "handoff", { issue: "approval", reviewId: randomUUID(), localCheck, failedCheck: undefined });
       }
       case "push": {
         if (!run.worktree || !run.candidate || !run.approval)
@@ -372,7 +371,7 @@ export function createCoordinator(ports: Ports) {
         const request = feedback ? `The reviewer requested changes before push:\n${feedback}` : undefined;
         await move(run, "resume", { resumeTo: feedback ? "implement" : "push", request, reason: undefined,
           approval: feedback ? undefined : { revision, sha: review.sha, base: review.base },
-          ...(feedback ? { candidate: undefined, localCheck: undefined, reviewId: undefined, returnedFrom: "Approval" } : {}) });
+          ...(feedback ? { candidate: undefined, reviewId: undefined, returnedFrom: "Approval" } : {}) });
         return true;
       });
     },
@@ -485,12 +484,13 @@ export function createCoordinator(ports: Ports) {
         ...(run.sessionPath ? { sessionPath: run.sessionPath } : {}),
         ...(run.ciUrl ? { ciUrl: run.ciUrl } : {}),
       });
-      const evidence = (run: Run) => ({
-        ...(run.approval ? { approved: true } : {}),
-        ...(run.step !== "merge" && run.localCheck && run.candidate && verified(run) ? {
-          localVerification: sameCandidate(run.localCheck.executedOn, run.candidate) ? "executed" as const : "reused" as const,
-        } : {}),
-      });
+      const evidence = (run: Run) => {
+        const localChecks = run.failedCheck ?? (run.step !== "merge" && verified(run) ? run.localCheck?.summary : undefined);
+        return {
+          ...(run.approval ? { approved: true } : {}),
+          ...(localChecks ? { localChecks } : {}),
+        };
+      };
       return {
         status: available ? "ready" : "unavailable", branch: rules.branch,
         queue: queue.filter(item => !taskRecorded(item)),

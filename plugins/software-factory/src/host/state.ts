@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { z } from "zod";
-import { task } from "../contract.js";
+import { checkSummary, task } from "../contract.js";
+
+const candidate = z.object({ sha: z.string().regex(/^[a-f0-9]{40,64}$/), base: z.string().regex(/^[a-f0-9]{40,64}$/) });
 
 export const reportSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("ready") }),
@@ -22,14 +24,15 @@ const state = task.extend({
   request: z.string().optional(), answer: z.string().optional(),
   issue: z.enum(["local", "ci", "merge", "question", "paused", "approval", "review"]).optional(),
   returnedFrom: z.enum(["Merge", "Local checks", "Approval", "CI on main"]).optional(),
-  candidate: z.object({ sha: z.string().regex(/^[a-f0-9]{40,64}$/), base: z.string().regex(/^[a-f0-9]{40,64}$/) }).optional(),
+  candidate: candidate.optional(),
   ciUrl: z.string().url().optional(), ciStarted: z.number().optional(), reason: z.string().optional(), pipelineBusySince: z.number().optional(),
   reviewerOwns: z.boolean().optional(),
   reviewId: z.string().uuid().optional(),
   resumeTo: z.enum(["implement", "merge", "check", "push"]).optional(),
   // Approval anchors the reviewed scope; local verification tracks the current candidate separately.
   approval: z.object({ revision: z.string().uuid(), sha: z.string(), base: z.string() }).optional(),
-  localCheck: z.object({ sha: z.string(), base: z.string(), executedOn: z.object({ sha: z.string(), base: z.string() }) }).optional(),
+  localCheck: candidate.extend({ configFingerprint: z.string().optional(), summary: checkSummary.optional() }).optional(),
+  failedCheck: checkSummary.optional(),
   taskBrief: z.string().optional(),
 });
 export type Run = z.infer<typeof state>;

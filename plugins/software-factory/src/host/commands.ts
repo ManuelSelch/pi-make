@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { checkSummary, type CheckSummary } from "../contract.js";
 import { canonicalGitHubRemote, type Config } from "./config.js";
 import type { Ports } from "./coordinator.js";
 import type { Run } from "./state.js";
@@ -18,7 +19,9 @@ const slug = (value: string, limit: number) => {
 const sha = z.string().regex(/^[a-f0-9]{40,64}$/);
 const pipelineResult = z.object({ suite: z.string(), job: z.string().optional(), outcome: z.string(), changedDuringRun: z.boolean().optional(), excerpt: z.string().optional(), logPath: z.string().optional() });
 const protectedDefinitions = [".pi/pipeline.yaml", ".github/workflows"];
-const defaultSensitivePaths = [...protectedDefinitions, ".github/actions", ".gitattributes", ".gitmodules", "package.json", "package-lock.json"];
+const pipelineOutput = z.object({
+  mode: checkSummary.shape.mode, configFingerprint: z.string(), suites: z.array(z.string()).min(1), interrupted: z.boolean(), results: z.array(pipelineResult),
+}).nullable();
 const ciResult = z.array(z.object({ status: z.string(), conclusion: z.string(), url: z.string().url(), headSha: z.string(), databaseId: z.number().int() }));
 const pipelineRunner = `
 const { Pipeline } = await import(process.argv[1]);
@@ -27,7 +30,15 @@ const pipeline = new Pipeline(process.cwd());
 const stop = new AbortController();
 process.once('SIGTERM', () => stop.abort());
 process.once('SIGINT', () => stop.abort());
-const results = await pipeline.run('all', { signal: stop.signal }).catch(error => {
+const { createHash } = await import('node:crypto');
+const config = await pipeline.config();
+if (!config) throw new Error('No pipeline configuration');
+const snapshot = JSON.stringify(config);
+const configFingerprint = createHash('sha256').update(snapshot).digest('hex');
+const comparison = JSON.parse(process.argv[2]);
+// Omit the base to request Pi Pipeline's full run when evidence cannot be reused.
+const mode = comparison && (comparison.mode === 'task' || comparison.configFingerprint === configFingerprint) ? comparison.mode : 'full';
+const results = await pipeline.run('all', { signal: stop.signal, ...(mode === 'full' ? {} : { affectedBase: comparison.base }) }).catch(error => {
   if (error?.code === 'PI_PIPELINE_BUSY') return null;
   throw error;
 });
@@ -37,7 +48,10 @@ for (const result of results ?? []) if (result.outcome !== 'passed' && result.lo
   if (!file) continue;
   try { const stat = await file.stat(); const length = Math.min(stat.size, 4500); const buf = Buffer.alloc(length); const { bytesRead } = await file.read(buf, 0, length, stat.size - length); result.excerpt = buf.subarray(0, bytesRead).toString(); } finally { await file.close(); }
 }
-process.stdout.write(JSON.stringify(results));
+if (results !== null && JSON.stringify(await pipeline.config()) !== snapshot) throw new Error('Pipeline configuration changed during verification');
+const first = results?.[0];
+const interrupted = stop.signal.aborted || !!(config.prepare && results?.length === 1 && first?.suite === 'prepare' && !first.job && first.outcome !== 'passed');
+process.stdout.write(JSON.stringify(results === null ? null : { mode, configFingerprint, suites: Object.keys(config.suites), interrupted, results }));
 `;
 
 export function createCommands(config: Config, signal: AbortSignal, verifyTarget?: () => Promise<void>) {
@@ -89,17 +103,15 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
   const patchFiles = async (path: string, { base, sha }: Candidate) => new Set(
     (await git(path, "diff", "--name-only", "--no-renames", "-z", base, sha, "--")).split("\0").filter(Boolean),
   );
-  // Compare exact pre/post blobs, modes and paths, not a whitespace-insensitive patch ID.
-  const patchIdentity = (path: string, { base, sha }: Candidate) =>
-    git(path, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, sha, "--");
-  async function mayReuse(path: string, candidate: Candidate, previous: Candidate, files: Set<string>) {
-    if (previous.base === candidate.base || !await ancestor(previous.base, candidate.base, path)) return false;
-    if (await patchIdentity(path, previous) !== await patchIdentity(path, candidate)) return false;
-    const watched = [...new Set([...files, ...defaultSensitivePaths, ...(config.sensitivePaths ?? [])])];
-    // Include history, even paths that were touched and reverted between the two bases.
-    const touched = await git(path, "log", "--format=", "--name-only", "--no-renames", "--full-history", "-m",
-      `${previous.base}..${candidate.base}`, "--", ...watched.map(file => `:(literal)${file.replace(/\/$/, "")}`));
-    return !touched;
+  async function checkComparison(path: string, candidate: Candidate, item: Run) {
+    const previous = item.localCheck;
+    if (!previous && !item.approval && !item.failedCheck) return { mode: "task", base: candidate.base };
+    // Pipeline diffs from the merge base. Require the exact checked tree or the
+    // comparison could miss changes introduced only on the previous candidate.
+    if (previous?.configFingerprint && previous.summary && sha.safeParse(previous.sha).success &&
+        await ancestor(previous.sha, candidate.sha, path).catch(() => false))
+      return { mode: "incremental", base: previous.sha, configFingerprint: previous.configFingerprint };
+    return null;
   }
   async function currentCandidate(path: string, candidate: Candidate) {
     return await git(path, "rev-parse", "HEAD") === candidate.sha && !await git(path, "status", "--porcelain");
@@ -152,7 +164,7 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
       const path = await ports.checkout(item);
       const base = await fetchBase();
       if (item.candidate && !await currentCandidate(path, item.candidate)) return { kind: "changed" };
-      const previousBase = item.candidate?.base ?? item.approval?.base;
+      const previousBase = item.candidate?.base ?? item.localCheck?.base ?? item.approval?.base;
       if (previousBase && !await ancestor(previousBase, base, path)) return { kind: "rewritten" };
       if (await conflicts(path)) return { kind: "conflict" };
       if (await git(path, "status", "--porcelain")) await git(path, "add", "-A", "--", ".");
@@ -182,20 +194,25 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
         const files = await patchFiles(path, candidate);
         const reviewedFiles = await patchFiles(path, item.approval);
         if ([...files].some(file => !reviewedFiles.has(file))) return { kind: "scope" };
-        if (item.localCheck && await mayReuse(path, candidate, item.localCheck.executedOn, files)) {
-          operation?.throwIfAborted();
-          if (!await currentCandidate(path, candidate)) return { kind: "changed" };
-          return { ok: true, detail: "", reused: true };
-        }
       }
-      operation?.throwIfAborted();
-      const raw = await run(process.execPath, ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e", pipelineRunner, config.pipelineModule], path, 1_800_000, operation, true);
-      const output: unknown = JSON.parse(raw);
+      const comparison = await checkComparison(path, candidate, item);
+      const raw = await run(process.execPath, ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e", pipelineRunner, config.pipelineModule, JSON.stringify(comparison)], path, 1_800_000, operation, true);
+      const output = pipelineOutput.parse(JSON.parse(raw));
       if (output === null) return { kind: "busy" };
-      const results = z.array(pipelineResult).min(1).parse(output);
+      const { mode, configFingerprint, results } = output;
       if (!await currentCandidate(path, candidate) || results.some(result => result.changedDuringRun)) return { kind: "changed" };
       const failed = results.filter(result => result.outcome !== "passed");
-      return { ok: !failed.length, detail: failed.map(result => `${result.suite}${result.job ? `/${result.job}` : ""}: ${result.outcome}\n${result.excerpt ?? ""}`).join("\n").slice(-6500) };
+      const previousPasses = new Set(mode === "incremental" ? item.localCheck?.summary?.suites
+        .filter(suite => suite.status === "passed" || suite.status === "reused").map(suite => suite.name) : []);
+      const summary: CheckSummary = { mode, suites: output.suites.map(name => {
+        const ran = results.some(result => result.suite === name);
+        const status = failed.some(result => result.suite === name) ? "failed" : ran ? "passed" :
+          output.interrupted || mode === "full" ? "not-run" : previousPasses.has(name) ? "reused" : "skipped";
+        return { name, status };
+      }) };
+      if (!failed.length && summary.suites.some(suite => suite.status === "not-run")) throw new Error("Full pipeline omitted a suite.");
+      return { ok: !failed.length, summary, configFingerprint,
+        detail: failed.map(result => `${result.suite}${result.job ? `/${result.job}` : ""}: ${result.outcome}\n${result.excerpt ?? ""}`).join("\n").slice(-6500) };
     },
     async inspect(path, candidate) {
       if (!await currentCandidate(path, candidate)) return null;

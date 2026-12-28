@@ -62,10 +62,24 @@ export function CancellationStatus({ run }: { run: Board["active"][number] }) {
   return run.cancelling ? <Text size="xs" c="dimmed" role="status">{run.confirmingPush ? "Confirming push outcome…" : "Stopping run…"}</Text> : null;
 }
 
-export function RunEvidence({ run }: { run: Pick<Board["active"][number], "approved" | "localVerification"> }) {
+const comparisonLabels = {
+  task: "task changes", incremental: "changes since the last successful check", full: "full run; no usable comparison",
+};
+const suiteLabels = {
+  passed: "Ran (passed)", failed: "Ran (not passed)", reused: "Reused (unaffected, previously passed)",
+  skipped: "Skipped (unaffected)", "not-run": "Not run (checks did not complete)",
+};
+
+export function RunEvidence({ run }: { run: Pick<Board["active"][number], "approved" | "localChecks"> }) {
+  const checks = run.localChecks;
   return <>
     {run.approved && <Text size="xs" c="dimmed">Run approved</Text>}
-    {run.localVerification && <Text size="xs" c="dimmed">{run.localVerification === "reused" ? "Local checks reused from an earlier base" : "Local checks passed on this candidate"}</Text>}
+    {checks && <Text size="xs" c="dimmed">
+      Local checks ({comparisonLabels[checks.mode]}): {Object.entries(suiteLabels).flatMap(([status, label]) => {
+        const names = checks.suites.filter(suite => suite.status === status).map(suite => suite.name);
+        return names.length ? [`${label}: ${names.join(", ")}`] : [];
+      }).join("; ")}
+    </Text>}
   </>;
 }
 

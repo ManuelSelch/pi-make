@@ -235,7 +235,7 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
             if (target.repository !== projectPath) return missing("invalid-checkout");
             if (conflicts(target, mapped.scope, existing)) return missing("conflict");
             const setup: RepositorySetup = {
-              target: { ...target, sensitivePaths: existing?.target.sensitivePaths }, scope: mapped.scope, account,
+              target, scope: mapped.scope, account,
               reviewerId: mapped.reviewerId, statuses: mapped.statuses, workerLimit: existing?.workerLimit,
               labels: { project: mapped.project, account: member.name },
             };
