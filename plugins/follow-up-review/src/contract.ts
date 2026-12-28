@@ -28,10 +28,11 @@ const jobState = z.discriminatedUnion("status", [
   z.object({ status: z.literal("failed"), message: z.string() }).strict(),
   z.object({ status: z.literal("ready"), cards }).strict(),
 ]);
-const preview = z.object({ jobId: z.uuid().nullable(), batch }).strict();
+const reviewPython = z.object({ path: z.string(), version: z.string() }).strict();
+const preview = z.object({ jobId: z.uuid().nullable(), batch, python: reviewPython }).strict();
 
 export const reviewContract = defineRemoteContract({
-  id: "follow-up-review", version: 1,
+  id: "follow-up-review", version: 2,
   methods: {
     prepare: { input: scope.strict(), output: result(preview) },
     approve: { input: job, output: result(jobState) },
@@ -44,4 +45,5 @@ export type Batch = z.infer<typeof batch>;
 export type Card = z.infer<typeof card>;
 export type Claim = z.infer<typeof claim>;
 export type Preview = z.infer<typeof preview>;
+export type ReviewPython = z.infer<typeof reviewPython>;
 export type JobState = z.infer<typeof jobState>;

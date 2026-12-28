@@ -13,7 +13,7 @@ const jobId = "029a28ec-35dd-4791-9af0-383ceb8ddcdd";
 const job = { sessionId: "session", jobId };
 const evidence = [{ kind: "User feedback", quote: "The archived row stayed visible.", source: "file:///local.jsonl#L340" }];
 const cards: Card[] = [{ id: "1", evidence, explanation: null }];
-const preview: Preview = { jobId, batch: {
+const preview: Preview = { jobId, python: { path: "/opt/homebrew/bin/python3", version: "3.12.8" }, batch: {
   version: 1, worktree: "sample", model: "example/model", provider: "typesafe", eligible: 1,
   cases: [{ id: "1", jevPacket: [{ role: "user", text: "Missing row" }], evidence }],
 } };
@@ -57,6 +57,10 @@ class ReviewDriver {
   reportFailedJob() { this.status.mockResolvedValueOnce({ ok: true, value: { status: "failed", message: "Draft generation failed" } }); }
   async retryStatus() { await act(async () => { await vi.advanceTimersByTimeAsync(1800); }); }
   shouldOfferConsent() { expect(screen.getByRole("dialog", { name: "Approve the review batch" })).toBeTruthy(); }
+  shouldShowHostPython() {
+    expect(within(screen.getByRole("dialog")).getByText("/opt/homebrew/bin/python3").parentElement?.textContent)
+      .toBe("Host Python 3.12.8: /opt/homebrew/bin/python3");
+  }
   shouldNotOfferConsent() { expect(screen.queryByRole("dialog")).toBeNull(); }
   shouldShowError(message: string) { expect(screen.getByRole("alert").textContent).toContain(message); }
   shouldCancelPreparedBatch() { expect(this.cancel).toHaveBeenCalledExactlyOnceWith(job); }
@@ -75,6 +79,13 @@ vi.stubGlobal("matchMedia", (media: string) => ({
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 let app: ReviewDriver;
 beforeEach(() => { app = new ReviewDriver(); app.open(); });
+
+test("the batch preview shows the selected host Python without sending the batch", async () => {
+  await app.scan();
+
+  app.shouldShowHostPython();
+  app.shouldNotSendBatch();
+});
 
 test("cancelling consent discards the prepared batch without sending it", async () => {
   await app.scan();

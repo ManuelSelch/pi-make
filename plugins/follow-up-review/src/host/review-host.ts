@@ -1,19 +1,19 @@
 import { randomUUID } from "node:crypto";
 import { definePlugin } from "@manuelselch/pi-sdk/plugins";
-import { reviewContract, type Batch, type JobState } from "../contract.js";
-import { localBridge, type ReviewBridge } from "./bridge.js";
+import { reviewContract, type JobState } from "../contract.js";
+import { createLocalBridge, ReviewSetupError, type PreparedReview, type ReviewBridge, type ReviewSettings } from "./bridge.js";
 
 export interface ReviewServices {
   getSession(sessionId: string): Promise<{ projectPath: string }>;
 }
 type Job = { sessionId: string; expires: number } & (
-  { stage: "prepared"; frozen: Batch } | { stage: "submitted"; state: JobState }
+  { stage: "prepared"; frozen: PreparedReview } | { stage: "submitted"; state: JobState }
 );
 const minute = 60_000;
 const stale = () => ({ ok: false as const, message: "This batch expired or belongs to another session. Scan again." });
 const success = <T>(value: T) => ({ ok: true as const, value });
 
-export function createReviewHandlers(services: ReviewServices, bridge: ReviewBridge = localBridge, clock = Date.now) {
+export function createReviewHandlers(services: ReviewServices, bridge: ReviewBridge = createLocalBridge(), clock = Date.now) {
   const jobs = new Map<string, Job>();
   const lifetime = new AbortController();
   let preparing = false;
@@ -28,25 +28,27 @@ export function createReviewHandlers(services: ReviewServices, bridge: ReviewBri
     return job?.sessionId === sessionId ? job : undefined;
   }
 
+  async function prepare({ sessionId }: { sessionId: string }) {
+    prune();
+    if (preparing || jobs.size >= 8) return { ok: false as const, message: "Another scan is running or too many batches are open. Try again shortly." };
+    preparing = true;
+    try {
+      const { projectPath } = await services.getSession(sessionId);
+      const frozen = await bridge.prepare(projectPath, lifetime.signal);
+      if (lifetime.signal.aborted) return stale();
+      if (!frozen.batch.cases.length) return success({ jobId: null, ...frozen });
+      if (!frozen.batch.model.trim()) return { ok: false as const, message: "Set the explanation model in Follow-up Review settings or set PI_FOLLOW_UP_MODEL on the host." };
+      const jobId = randomUUID();
+      jobs.set(jobId, { sessionId, expires: clock() + 5 * minute, stage: "prepared", frozen });
+      return success({ jobId, ...frozen });
+    } catch (error) {
+      return { ok: false as const, message: error instanceof ReviewSetupError ? error.message : "Unable to scan local sessions. Check the bridge path and host setup." };
+    } finally { preparing = false; }
+  }
+
   return {
     close() { lifetime.abort(); jobs.clear(); },
-    async prepare({ sessionId }: { sessionId: string }) {
-      prune();
-      if (preparing || jobs.size >= 8) return { ok: false as const, message: "Another scan is running or too many batches are open. Try again shortly." };
-      preparing = true;
-      try {
-        const { projectPath } = await services.getSession(sessionId);
-        const frozen = await bridge.prepare(projectPath, lifetime.signal);
-        if (lifetime.signal.aborted) return stale();
-        if (!frozen.cases.length) return success({ jobId: null, batch: frozen });
-        if (!frozen.model) return { ok: false as const, message: "Set PI_FOLLOW_UP_MODEL in the Pi Chat host environment, then restart the host." };
-        const jobId = randomUUID();
-        jobs.set(jobId, { sessionId, expires: clock() + 5 * minute, stage: "prepared", frozen });
-        return success({ jobId, batch: frozen });
-      } catch {
-        return { ok: false as const, message: "Unable to scan local sessions. Check the bridge path and host setup." };
-      } finally { preparing = false; }
-    },
+    prepare,
     async approve({ sessionId, jobId }: { sessionId: string; jobId: string }) {
       const job = lookup(sessionId, jobId);
       if (!job || job.stage !== "prepared") return stale();
@@ -78,12 +80,12 @@ export function createReviewHandlers(services: ReviewServices, bridge: ReviewBri
   };
 }
 
-export function createReviewPlugin(services: ReviewServices) {
+export function createReviewPlugin(services: ReviewServices, settings?: ReviewSettings) {
   return definePlugin({
     id: "follow-up-review", provides: [reviewContract],
     host: () => ({
       setup(context) {
-        const { close, ...handlers } = createReviewHandlers(services);
+        const { close, ...handlers } = createReviewHandlers(services, createLocalBridge(settings));
         context.onCleanup(close);
         context.provide(reviewContract, handlers);
       },

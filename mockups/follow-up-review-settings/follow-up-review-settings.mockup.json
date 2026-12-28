@@ -1,0 +1,12 @@
+{
+  "label": "Plugin configuration",
+  "revision": "4",
+  "status": "approved",
+  "approvedVariant": "desktop",
+  "variants": [{"value":"desktop","label":"Desktop"}],
+  "states": [
+    {"value":"ready","label":"Homebrew Python installed"},
+    {"value":"missing-python","label":"Python too old"}
+  ],
+  "toggles": []
+}

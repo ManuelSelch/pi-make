@@ -52,7 +52,11 @@
     "defaultEnabled": false,
     "order": 8,
     "host": "./catalog/host",
-    "web": "./catalog/web"
+    "web": "./catalog/web",
+    "settings": [
+      { "id": "explanationModel", "label": "Explanation model", "type": "text" },
+      { "id": "apiKey", "label": "OpenRouter API key", "type": "secret" }
+    ]
   },
   "devDependencies": {
     "@testing-library/react": "^16.3.3",

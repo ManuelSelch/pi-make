@@ -23,6 +23,7 @@ export function ConsentDialog({ preview, busy, connected, error, onApprove, onCa
         <Text fw={600} size="sm">{batch.model} via OpenRouter</Text>
         <Text size="sm" c="dimmed">Up to {Math.min(local, 5)} Jev-ranked replies, with supporting excerpts and a later response when available.</Text>
       </Stack>
+      {preview?.python && <Text size="xs" c="dimmed">Host Python {preview.python.version}: <code>{preview.python.path}</code></Text>}
       <Accordion variant="separated">
         <Accordion.Item value="excerpts">
           <Accordion.Control>Preview outgoing excerpts</Accordion.Control>
