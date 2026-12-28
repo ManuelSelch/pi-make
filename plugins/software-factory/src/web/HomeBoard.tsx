@@ -3,7 +3,7 @@ import { IconArrowUpRight, IconFileCheck, IconGitBranch, IconRefresh } from "@ta
 import { useState } from "react";
 import type { Board, HomeBoard as Snapshot } from "../contract.js";
 import { homeStyles } from "./home-styles.js";
-import { CancellationStatus, HistoryLinks, HistoryStatus, RunMenu, type RunAction, type SessionLink } from "./RunActions.js";
+import { CancellationStatus, HistoryLinks, HistoryStatus, RunEvidence, RunMenu, type RunAction, type SessionLink } from "./RunActions.js";
 
 export type HomeRepo = Snapshot["repositories"][number];
 export type HomeRun = Board["active"][number];
@@ -57,7 +57,8 @@ function RunLane({ repo, run, openReview, openSession, retryChecks, runAction }:
     <div className="sf-home-lane-label">
       <RunLabel repository={repo.repository} run={run}/>
       {run.replyQueued && <Text size="xs" c="dimmed" role="status">Reply queued</Text>}
-      {(run.issue === "question" || run.issue === "review") && <Text size="xs" c="dimmed">{run.issue === "question" ? "Question" : run.canRetryChecks ? "Checks blocked" : "Needs review"}</Text>}
+      {(run.issue === "question" || run.issue === "review") && <Text size="xs" c="dimmed">{run.issue === "question" ? "Question" : run.reason ?? (run.canRetryChecks ? "Checks blocked" : "Needs review")}</Text>}
+      <RunEvidence run={run}/>
       <CancellationStatus run={run}/>
       {retryFailed && <Text size="xs" c="orange" role="status">Could not queue local checks.</Text>}
       <Group gap={2} className="sf-home-actions" wrap="nowrap">

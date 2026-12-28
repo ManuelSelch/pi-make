@@ -41,7 +41,7 @@ test("a checked candidate waits in Approval and asks to open its review", () => 
   expect(screen.getByText("Worker idle")).not.toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   expect(openReview).toHaveBeenCalledWith("one");
-  expect(screen.queryByRole("button", { name: "Approve push" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Approve run" })).toBeNull();
 });
 
 test("a saved pre-push check handoff offers retry, not push approval", () => {
@@ -52,7 +52,14 @@ test("a saved pre-push check handoff offers retry, not push approval", () => {
 
   expect(retryChecks).toHaveBeenCalledWith("one");
   expect(screen.queryByRole("button", { name: "Review changes" })).toBeNull();
-  expect(screen.queryByRole("button", { name: "Approve push" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Approve run" })).toBeNull();
+});
+
+test.each(["reused", "executed"] as const)("shows run approval separately from %s local verification", localVerification => {
+  render(<MantineProvider env="test"><FactoryBoard board={board([{ ...run, approved: true, phase: "CI on main", localVerification }])}/></MantineProvider>);
+
+  expect(screen.getByText("Run approved")).not.toBeNull();
+  expect(screen.getByText(localVerification === "reused" ? "Local checks reused from an earlier base" : "Local checks passed on this candidate")).not.toBeNull();
 });
 
 test("local retry uses the graph, not a local-log button or duplicate state label", () => {
