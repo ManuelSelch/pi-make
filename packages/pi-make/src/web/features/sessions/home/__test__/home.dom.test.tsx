@@ -40,6 +40,16 @@ it("shows Activity and a contributed Home section together without switching vie
   expect(screen.queryByRole("tablist")).toBeNull();
 });
 
+it("places a leading Home section before Activity without adding a tab", () => {
+  render(<MantineProvider><Home sections={[{ id: "factory.home", placement: "home.section", layout: "lead", Component: () => <section aria-label="Tiny Software Factory">Factory runs</section> }]}>
+    <p>Ready conversations</p>
+  </Home></MantineProvider>);
+  const factory = screen.getByRole("region", { name: "Tiny Software Factory" });
+  const activity = screen.getByRole("region", { name: "Session activity" });
+  expect(factory.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByRole("tablist")).toBeNull();
+});
+
 it("retains plugin Home commands without a generic session action", () => {
   const run = vi.fn();
   render(<MantineProvider><Home commands={[{

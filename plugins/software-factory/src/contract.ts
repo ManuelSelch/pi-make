@@ -20,6 +20,8 @@ export const boardSchema = z.object({
   })),
 });
 export type Board = z.infer<typeof boardSchema>;
+const sessionRun = z.object({ status: boardSchema.shape.status, run: boardSchema.shape.active.element });
+export type SessionRun = z.infer<typeof sessionRun>;
 const repositoryBoard = z.object({ repositoryId: z.string().min(1), repository: z.string(), board: boardSchema });
 const homeBoard = z.object({ status: z.enum(["ready", "unavailable"]), repositories: z.array(repositoryBoard) });
 export type HomeBoard = z.infer<typeof homeBoard>;
@@ -47,9 +49,10 @@ const actionInput = <T extends z.ZodRawShape>(shape: T) => z.union([session.exte
 const run = { id: z.string().min(1) };
 const candidate = { ...run, revision: z.string().uuid() };
 export const factoryContract = defineRemoteContract({
-  id: "software-factory", version: 5,
+  id: "software-factory", version: 6,
   methods: {
     board: { input: session, output: boardSchema },
+    "session-run": { input: session, output: sessionRun.nullable() },
     "home-board": { input: z.object({}), output: homeBoard },
     "repository-settings": { input: z.object({}), output: repositorySettings },
     settings: { input: repository, output: selection },

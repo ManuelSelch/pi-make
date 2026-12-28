@@ -2,11 +2,11 @@
 
 - Each configured repository has an independent coordinator and defaults to five workers. A run is one execution of a task; a worker executes one agent turn in that run's isolated worktree. Extra tasks wait when all workers are busy.
 - Waiting for a reply, push approval, or GitHub CI does not occupy a worker. Resumed agent turns use available slots without interrupting active turns.
-- **Home → Factory** shows active stage counts and **Needs you** alongside session Activity. Open code review or an agent discussion directly. **Show full workflow** reveals active task lanes, repository and status filters, queue, and run history. A return branch appears only when a task takes it. The transcript-side Factory panel stays scoped to the current repository.
-- Assign Kaneo Todo tasks to the selected Factory account. In **Show full workflow**, select the repository and click the reload icon. Factory scans Kaneo once and starts eligible tasks up to the available worker capacity. Unstarted tasks wait for another reload; idle repositories do not poll Kaneo.
+- **Home → Tiny Software Factory** shows a shared map above session Activity. Select a station count to filter the run list; clear it to restore Active runs, Queued, and Run history. Pin a run to see its station and any recorded rework path. The graph shows real phases only.
+- Assign Kaneo Todo tasks to the selected Factory account. On Home, select the Factory repository and click the reload icon. Factory scans Kaneo once and starts eligible tasks up to the available worker capacity. Unstarted tasks wait for another reload; idle repositories do not poll Kaneo.
 - Started runs progress on the server without further reloads. Factory uses a task worktree, integrates the candidate, runs the approved local Pi pipeline, and pauses for review. A green local run does not publish.
-- **Review changes** shows the checked commit and target. **Approve push** authorizes only that SHA and base. **Request changes** sends feedback back to the same Pi session. A changed candidate or remote base requires fresh checks and approval.
-- Use the Factory session icon to answer questions or give mockup feedback in chat, even while Kaneo handoff is in progress. Your reply appears once in the transcript. Both boards show **Reply queued** until a worker can resume the same session, then **Implementing**. Rejections appear in that session.
+- **Review candidate** in the run’s transcript shows the checked commit and target. Home keeps review and retry available when a session cannot be opened. **Approve push** authorizes only that SHA and base. **Request changes** sends feedback back to the same Pi session. A changed candidate or remote base requires fresh checks and approval.
+- Use the Factory session icon to answer questions or give mockup feedback in chat, even while Kaneo handoff is in progress. Your reply appears once in the transcript. Home and the run’s transcript show **Reply queued** until a worker can resume the same session, then **Implementing**. Rejections appear in that session.
 - Messages during an active turn steer it unless the Factory is awaiting a reply. Mockup approval in chat resumes implementation; it never replaces the checked candidate’s explicit publish approval. Question and reply text are not in the board RPC.
 
 ## Set up on Home
@@ -21,7 +21,7 @@
 
 ## Cancel or remove a run
 
-- Open the run’s menu in **Show full workflow** or the repository’s Factory panel and choose **Cancel run**. This stops further dispatch for that run, requests a stop of its agent or local checks, and leaves other runs enabled. Unclaimed tasks in the queue are not Factory runs yet.
+- Open the run’s menu on Home or in its session transcript and choose **Cancel run**. This stops further dispatch for that run, requests a stop of its agent or local checks, and leaves other runs enabled. Unclaimed tasks in the queue are not Factory runs yet.
 - An in-flight push is not interrupted. Factory checks whether its candidate reached the target branch before showing the cancellation outcome. It retries an unavailable remote without holding the worker once the push process settles. It does not revert commits or stop GitHub CI.
 - **Cancelled** runs keep their session and worktree. They are not picked up again automatically, even if the Kaneo card goes back to Todo. **Restart run** in history queues a fresh attempt with its own session and worktree if the task is still eligible. Cancellation itself does not move or reassign the Kaneo card.
 - **Remove from history** asks separately and is available only for ended runs. It hides the row and retains the dispatch record so it cannot requeue the task. This does not delete the Kaneo task, session, branch, or worktree.

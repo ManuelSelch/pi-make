@@ -41,7 +41,7 @@ test("Home isolates same-ID runs and retains other repositories when a binding i
       const store = await openStore(config.stateFile, binding);
       const revision = randomUUID();
       store.runs.push({ id, title: name, ticket: `${name}-1`, since: 0, attempts: 0, step: done ? "done" : "approval", issue: done ? undefined : "approval", reviewId: revision,
-        worktree: join(directory, `work-${name}`), reviewerOwns: true, candidate: { sha: marker.repeat(40), base: "a".repeat(40) } });
+        sessionId: `session-${name}`, sessionPath: join(directory, `${name}.jsonl`), worktree: join(directory, `work-${name}`), reviewerOwns: true, candidate: { sha: marker.repeat(40), base: "a".repeat(40) } });
       await store.save();
       return { setup, revision, repositoryId: repositoryId(repository) };
     }
@@ -51,7 +51,8 @@ test("Home isolates same-ID runs and retains other repositories when a binding i
     const delta = await seed("delta", "e", true);
     const repos = [alpha, beta, gamma];
     await paths.save(repos.map(entry => entry.setup));
-    const getSession = vi.fn(() => Promise.resolve({ projectPath: alpha.setup.target.repository, status: "idle" as const }));
+    const getSession = vi.fn((id: string) => Promise.resolve({ projectPath: alpha.setup.target.repository, status: "idle" as const,
+      sessionPath: id === "reopened-alpha" ? join(directory, "alpha.jsonl") : undefined }));
     const service = createFactoryPlugin({
       getSession,
       createSession: vi.fn(), openSavedSession: vi.fn(), runSessionTurn: vi.fn(),
@@ -92,6 +93,10 @@ test("Home isolates same-ID runs and retains other repositories when a binding i
     const home = await rpc["home-board"]({});
     expect(home.repositories.map(repo => [repo.repository, repo.board.status])).toEqual([["example/alpha", "ready"], ["example/beta", "ready"], ["example/gamma", "unavailable"]]);
     expect((await rpc.board({ sessionId: "session" })).active[0]?.title).toBe("alpha");
+    expect(await rpc["session-run"]({ sessionId: "session" })).toBeNull();
+    expect(await rpc["session-run"]({ sessionId: "session-beta" })).toBeNull();
+    expect(await rpc["session-run"]({ sessionId: "session-alpha" })).toMatchObject({ status: "ready", run: { title: "alpha" } });
+    expect(await rpc["session-run"]({ sessionId: "reopened-alpha" })).toMatchObject({ status: "ready", run: { title: "alpha" } });
     expect(await rpc.review({ id, repositoryId: alpha.repositoryId })).toMatchObject({ sha: "b".repeat(40) });
     expect(await rpc.review({ id, repositoryId: beta.repositoryId })).toMatchObject({ sha: "c".repeat(40) });
     expect(await rpc.review({ id, repositoryId: gamma.repositoryId })).toBeNull();

@@ -58,6 +58,19 @@ export function RunMenu({ run, repository, submit, allowRestart = true }: { run:
   </>;
 }
 
+export function useRetryChecks(retryChecks: () => Promise<boolean>) {
+  const [retrying, setRetrying] = useState(false);
+  const [retryFailed, setRetryFailed] = useState(false);
+  async function retry() {
+    setRetrying(true);
+    setRetryFailed(false);
+    try { setRetryFailed(!await retryChecks()); }
+    catch { setRetryFailed(true); }
+    finally { setRetrying(false); }
+  }
+  return { retry, retrying, retryFailed };
+}
+
 export function CancellationStatus({ run }: { run: Board["active"][number] }) {
   return run.cancelling ? <Text size="xs" c="dimmed" role="status">{run.confirmingPush ? "Confirming push outcome…" : "Stopping run…"}</Text> : null;
 }

@@ -1,0 +1,17 @@
+{
+  "label": "Pi Make Home workspace",
+  "revision": "7",
+  "status": "approved",
+  "approvedVariant": "factory",
+  "pinned": true,
+  "variants": [
+    { "value": "overview", "label": "Overview" },
+    { "value": "factory", "label": "Factory desk" }
+  ],
+  "states": [
+    { "value": "review", "label": "Review needed" },
+    { "value": "busy", "label": "Several active runs" },
+    { "value": "empty", "label": "No sessions or runs" }
+  ],
+  "toggles": [{ "id": "agent", "label": "Preview Agent review", "defaultValue": true }]
+}

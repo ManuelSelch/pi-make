@@ -138,12 +138,14 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
           stop: () => { controller.abort(); clearInterval(timer); },
         };
       }
+      async function sessionScope(projectPath: string) {
+        for (const [id, current] of active) {
+          if (await current.matches(projectPath) && current === active.get(id)) return current;
+        }
+      }
       async function scope(input: RunScope) {
         if ("repositoryId" in input) return active.get(input.repositoryId);
-        const session = await services.getSession(input.sessionId);
-        for (const [id, current] of active) {
-          if (await current.matches(session.projectPath) && current === active.get(id)) return current;
-        }
+        return sessionScope((await services.getSession(input.sessionId)).projectPath);
       }
       function boardFor(current?: ActiveSetup): Board {
         if (!current) return empty("unavailable");
@@ -170,6 +172,15 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
           if (!saved.length) return empty(failed || loading ? "unavailable" : "unconfigured");
           const current = await scope({ sessionId });
           return current ? boardFor(current) : empty("other-repo");
+        },
+        async "session-run"({ sessionId }) {
+          if (!active.size) return null;
+          const session = await services.getSession(sessionId);
+          const current = await sessionScope(session.projectPath);
+          const board = boardFor(current);
+          const run = board.active.find(item => item.sessionId === sessionId)
+            ?? board.active.find(item => session.sessionPath && item.sessionPath === session.sessionPath);
+          return run ? { run, status: board.status } : null;
         },
         async "home-board"() {
           return { status: failed || loading ? "unavailable" as const : "ready" as const, repositories: saved.map(setup => {
