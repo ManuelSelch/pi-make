@@ -109,7 +109,9 @@ function safePattern(pattern: string | null, evidence: EvidenceRow[]) {
   return label;
 }
 
-export function createInsightsReview(options: Options): { close(): void; feedbackFor: Store["feedback"]; handlers: ReviewHandlers } {
+export function createInsightsReview(options: Options): {
+  close(): void; feedbackFor: Store["feedback"]; suggestions: Store["suggestions"]; saveSuggestion: Store["saveSuggestion"]; handlers: ReviewHandlers;
+} {
   let closed = false;
   let store: Store | undefined;
   let active: Job | undefined;
@@ -182,6 +184,8 @@ export function createInsightsReview(options: Options): { close(): void; feedbac
       coverage.clear();
     },
     feedbackFor(project) { return storage().feedback(project); },
+    suggestions(project) { return storage().suggestions(project); },
+    saveSuggestion(project, suggestion) { storage().saveSuggestion(project, suggestion); },
     handlers: {
       async feedback({ project, signal, value }) {
         if (closed) return fail(closedError);

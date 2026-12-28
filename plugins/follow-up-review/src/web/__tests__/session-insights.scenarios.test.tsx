@@ -4,7 +4,6 @@ import type { PiClient } from "@manuelselch/pi-sdk";
 import type { PluginUIHost } from "@manuelselch/pi-sdk/plugins";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { reviewContract } from "../../contract.js";
 import type { InsightsHandlers } from "../../insights-contract.js";
 import { reviewPlugin } from "../index.js";
 
@@ -44,7 +43,7 @@ class InsightsDriver {
     review: vi.fn<InsightsHandlers["review"]>().mockResolvedValue(ok(counts)),
     analysis: vi.fn<InsightsHandlers["analysis"]>().mockImplementation(async () => ok({ start: "2026-04-01", end: "2026-04-30", policyVersion: "test", projects: [{
       project,
-      improvements: [{ id: "compact-ui", kind: "Prompt", title: "Compact UI", user: "Asked to shorten the copy", agent: "Added two descriptions", next: "Keep one label", sessions: 2, episodes: 3, feedback: this.feedback,
+      improvements: [{ id: "suggestion:compact-ui", kind: "Prompt", title: "Compact UI", user: "Asked to shorten the copy", agent: "Added two descriptions", next: "Keep one label", checked: "Checked the current mockup", sessions: 2, episodes: 3, feedback: this.feedback,
         evidence: [{ id: episode.id, session, worktree, source: episode.source, request: "Create a mockup", assistant: "Mockup is ready", reply: "Remove the extra copy" }] }],
       approvals: [{ feature: "UI controls and dialogs", direct: 2, afterDiscussion: 1, revisedAndApproved: 3, revisedNotApproved: 1, open: 1, observed: 8, examples: [] }],
     }] })),
@@ -58,8 +57,7 @@ class InsightsDriver {
     })),
     evidence: vi.fn<InsightsHandlers["evidence"]>().mockResolvedValue(ok(evidence)),
   };
-  private legacyScan = vi.fn().mockResolvedValue({ ok: true, value: { jobId: null } });
-  private client = { plugin: (contract: unknown) => contract === reviewContract ? { prepare: this.legacyScan } : this.methods } as unknown as PiClient;
+  private client = { plugin: () => this.methods } as unknown as PiClient;
   private host: PluginUIHost = {
     connected: true, activeSessionId: session.id, sessions: [], request: invoke => invoke(this.client),
     createSession: async () => { throw new Error("Unexpected navigation"); },
@@ -88,7 +86,7 @@ class InsightsDriver {
     await act(async () => { fireEvent.click(area.getByRole("button", { name: "Evidence" })); });
     expect(area.getByText("Remove the extra copy")).toBeTruthy();
     await act(async () => { fireEvent.click(area.getByRole("button", { name: "Keep for review" })); });
-    expect(this.methods.feedback).toHaveBeenCalledWith({ project: project.id, signal: "compact-ui", value: "kept" });
+    expect(this.methods.feedback).toHaveBeenCalledWith({ project: project.id, signal: "suggestion:compact-ui", value: "kept" });
     await act(async () => { fireEvent.click(screen.getByText("Kept")); });
     expect(await screen.findByRole("button", { name: "Return to review" })).toBeTruthy();
   }
@@ -153,7 +151,6 @@ class InsightsDriver {
     expect(this.methods.evidence).toHaveBeenCalledExactlyOnceWith({ id: episode.id });
     expect(screen.getByText(evidence[0]!.text, { normalizer: value => value })).toBeTruthy();
   }
-  shouldScanActiveWorktree() { expect(this.legacyScan).toHaveBeenCalledExactlyOnceWith({ sessionId: session.id }); }
 }
 
 vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -265,11 +262,9 @@ test("browse stays in the panel with cascading filters, pagination, and on-deman
   await app.shouldShowCounts();
 });
 
-test("the legacy toolbar still scans the active worktree from its review context", async () => {
+test("episode review is the only review action on the overview", async () => {
   app.open();
 
-  await app.click("Worktree review");
-  await app.click("Toolbar: Scan worktree");
-
-  app.shouldScanActiveWorktree();
+  expect(await screen.findByRole("button", { name: "Review new episodes" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Worktree review" })).toBeNull();
 });

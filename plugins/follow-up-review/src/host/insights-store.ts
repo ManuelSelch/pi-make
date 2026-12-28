@@ -2,7 +2,7 @@ import { closeSync, constants, fchmodSync, fstatSync, lstatSync, mkdirSync, open
 import { dirname, isAbsolute } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Finding, ModelIdentity, ReviewJob } from "../insights-contract.js";
-import type { Feedback, Signal } from "../analysis-contract.js";
+import { suggestionSchema, type Feedback, type Suggestion } from "../analysis-contract.js";
 
 type Verdict = Pick<Finding, "outcome" | "pattern">;
 type SavedVerdict = Verdict & ModelIdentity;
@@ -47,6 +47,10 @@ export function openInsightsStore(path: string) {
         project TEXT NOT NULL, signal TEXT NOT NULL, feedback TEXT NOT NULL CHECK (feedback IN ('kept', 'dismissed')),
         PRIMARY KEY (project, signal)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS repository_suggestions (
+        project TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL,
+        PRIMARY KEY (project, id)
+      ) STRICT;
       -- The path belongs to one host. Opening it after restart never replays requests.
       UPDATE jobs SET status = 'interrupted' WHERE status = 'running';
     `);
@@ -66,9 +70,20 @@ export function openInsightsStore(path: string) {
     const setFeedback = db.prepare(`INSERT INTO improvement_feedback (project, signal, feedback) VALUES (?, ?, ?)
       ON CONFLICT (project, signal) DO UPDATE SET feedback = excluded.feedback`);
     const clearFeedback = db.prepare("DELETE FROM improvement_feedback WHERE project = ? AND signal = ?");
+    const listSuggestions = db.prepare("SELECT data FROM repository_suggestions WHERE project = ? ORDER BY rowid DESC");
+    const saveSuggestion = db.prepare(`INSERT INTO repository_suggestions (project, id, data) VALUES (?, ?, ?)
+      ON CONFLICT (project, id) DO UPDATE SET data = excluded.data WHERE data <> excluded.data`);
     return {
-      feedback: (project: string) => new Map(feedback.all(project).map(row => [row.signal as Signal, row.feedback as Feedback])),
-      setFeedback: (project: string, signal: Signal, value: Feedback | null) => {
+      suggestions: (project: string) => listSuggestions.all(project).map(row => suggestionSchema.parse(JSON.parse(row.data as string))),
+      saveSuggestion(project: string, suggestion: Suggestion) {
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          if (saveSuggestion.run(project, suggestion.id, JSON.stringify(suggestion)).changes) clearFeedback.run(project, suggestion.id);
+          db.exec("COMMIT");
+        } catch (error) { db.exec("ROLLBACK"); throw error; }
+      },
+      feedback: (project: string) => new Map(feedback.all(project).map(row => [row.signal as string, row.feedback as Feedback])),
+      setFeedback: (project: string, signal: string, value: Feedback | null) => {
         if (value) setFeedback.run(project, signal, value);
         else clearFeedback.run(project, signal);
       },

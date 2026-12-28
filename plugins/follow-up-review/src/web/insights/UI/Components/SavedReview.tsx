@@ -21,8 +21,8 @@ function SavedCharts({ data }: { data: ReviewOverview }) {
         <Text size="xs" c="dimmed">Selected episodes only, not a project failure rate.</Text></div>
       <Breakdown rows={data.outcomes.map(row => ({ label: row.project.label, counts: row.counts }))} labels={outcomeLabels} mode="count" unit="reviewed" />
     </Stack>}
-    <Stack gap="xs" component="section" aria-label="Recurring corrections">
-      <Title order={3} size="sm">Recurring corrections</Title>
+    <Stack gap="xs" component="section" aria-label="Recurring Jev labels">
+      <Title order={3} size="sm">Recurring Jev labels</Title>
       {data.patterns.map(pattern => <Stack key={pattern.label} gap={3}>
         <Group justify="space-between" gap="xs">
           <Text size="xs" fw={600}>{pattern.label}</Text>
@@ -31,7 +31,7 @@ function SavedCharts({ data }: { data: ReviewOverview }) {
         <Progress size="xs" color="orange" value={data.reviewed ? pattern.count / data.reviewed * 100 : 0}
           aria-label={`${pattern.label}: ${pattern.count} of ${data.reviewed} reviewed episodes`} />
       </Stack>)}
-      <Text size="xs" c="dimmed">{data.patterns.length ? `Share of ${data.reviewed} reviewed episodes.` : "No correction pattern has repeated in this scope yet."}</Text>
+      <Text size="xs" c="dimmed">{data.patterns.length ? `Labels across ${data.reviewed} reviewed episodes. These are not verified causes or recommendations.` : "No Jev correction label has repeated in this scope yet."}</Text>
     </Stack>
   </>;
 }

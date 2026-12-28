@@ -23,6 +23,8 @@ describe("server host binding", () => {
     const options = createServer.mock.calls[0]![0];
     const entries = await Promise.all(options.pluginCatalog.map(async (entry: { load(): Promise<{ createPlugin(services: unknown): unknown }> }) => (await entry.load()).createPlugin({ getSession: vi.fn(), sessionKey: vi.fn(), readMessageImage: vi.fn() }))) as { plugin: { id: string }; rpcContracts: { id: string; version: number }[] }[];
     expect(entries).toHaveLength(12);
+    expect(entries.find(entry => entry.plugin.id === "follow-up-review")?.rpcContracts.map(({ id, version }) => ({ id, version })))
+      .toEqual([{ id: "follow-up-review.insights", version: 1 }]);
     expect(options.pluginCatalog.find((entry: { id: string }) => entry.id === "browser").defaultEnabled).toBe(true);
     for (const id of ["terminal", "follow-up-review", "software-factory"]) {
       expect(options.pluginCatalog.find((entry: { id: string }) => entry.id === id).defaultEnabled).toBe(false);
@@ -47,7 +49,6 @@ describe("server host binding", () => {
       expect.objectContaining({ id: "folder-opening", version: 1 }),
       expect.objectContaining({ id: "diff-viewer", version: 3 }),
       expect.objectContaining({ id: "token-usage", version: 1 }),
-      expect.objectContaining({ id: "follow-up-review", version: 2 }),
       expect.objectContaining({ id: "follow-up-review.insights", version: 1 }),
       expect.objectContaining({ id: "file-viewer", version: 1 }),
       expect.objectContaining({ id: "attachments", version: 1 }),

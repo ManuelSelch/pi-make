@@ -1,7 +1,7 @@
 import { Alert, Badge, Button, Group, Paper, SegmentedControl, SimpleGrid, Stack, Table, Text, Title } from "@mantine/core";
 import { IconChevronDown } from "@tabler/icons-react";
 import { useId, useState } from "react";
-import type { Feedback, Improvement, RepositoryAnalysis, Signal } from "../../../../analysis-contract.js";
+import type { Feedback, Improvement, RepositoryAnalysis } from "../../../../analysis-contract.js";
 import type { Query } from "../../App/rpc.js";
 import { EvidenceRows } from "./EvidenceRows.js";
 
@@ -48,7 +48,10 @@ function ImprovementCard({ item, onChange, saving }: { item: Improvement; onChan
           </>}
         </Group>
       </Group>
-      {open && <div id={evidenceId}><Excerpts rows={item.evidence} /></div>}
+      {open && <Stack id={evidenceId} gap="sm">
+        <Text size="xs"><Text span fw={600}>Reviewer checked: </Text>{item.checked}</Text>
+        <Excerpts rows={item.evidence} />
+      </Stack>}
     </Stack>
   </Paper>;
 }
@@ -83,7 +86,7 @@ function MockupApprovals({ rows }: { rows: Approval[] }) {
 type Filter = "open" | Feedback;
 export function RepositoryImprovements({ query, saving, feedbackError, onFeedback }: {
   query: Query<RepositoryAnalysis>; saving: boolean; feedbackError?: string;
-  onFeedback: (project: string, signal: Signal, value: Feedback | null) => void;
+  onFeedback: (project: string, signal: string, value: Feedback | null) => void;
 }) {
   const [filter, setFilter] = useState<Filter>("open");
   const projects = query.data?.projects ?? [];
@@ -96,7 +99,7 @@ export function RepositoryImprovements({ query, saving, feedbackError, onFeedbac
     </Group>
     {(query.error || feedbackError) && <Alert color="orange" role="alert">{query.error ?? feedbackError}</Alert>}
     {query.pending && !query.data && <Text size="xs" c="dimmed" role="status">Checking local episodes…</Text>}
-    {query.data && !hasImprovements && <Text size="xs" c="dimmed">No improvements in this list.</Text>}
+    {query.data && !hasImprovements && <Text size="xs" c="dimmed">{filter === "open" ? "No evidence-backed recommendations to review in this scope." : "Nothing in this list yet."}</Text>}
     {projects.map(({ project, approvals, improvements }) => {
       const visible = improvements.filter(item => (item.feedback ?? "open") === filter);
       if (!visible.length && (!approvals.length || filter !== "open")) return null;

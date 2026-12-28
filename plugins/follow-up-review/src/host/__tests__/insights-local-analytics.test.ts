@@ -4,6 +4,7 @@ import { delimiter, dirname, join } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { insightsContract } from "../../insights-contract.js";
 import { createInsightsSource } from "../insights-local.js";
+import { createInsightsHost } from "../insights-host.js";
 
 const at = (month: number, day: number, hours = 12) => new Date(2026, month - 1, day, hours).valueOf();
 const now = at(5, 1);
@@ -132,6 +133,51 @@ test("tracks mockup revisions on their branch and ignores generated task setup a
   expect(observations[2]?.proposal).toMatchObject({ id: observations[1]?.proposal?.id, revised: true });
   expect(observations[3]?.proposal).toMatchObject({ id: observations[2]?.proposal?.id, revised: false });
   expect(observations[3]?.matched).toBe(false);
+});
+
+test("saves only repository-specific recommendations backed by separate current sessions", async () => {
+  vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+  vi.stubEnv("PI_CHAT_SESSION_INSIGHTS_DB", join(root, "insights.sqlite"));
+  const at = Date.now() - 3 * 24 * 60 * 60 * 1000;
+  const other = join(root, "other project");
+  await mkdir(other);
+  git(cwd, "init", "-q");
+  git(other, "init", "-q");
+  const turn = async (id: string, dir: string) => session(standard(id), id, [
+    msg(`${id}-ask`, null, "user", "Update the session list", at),
+    msg(`${id}-answer`, `${id}-ask`, "assistant", "Changed how session state updates. Focused checks passed.", at),
+    msg(`${id}-reply`, `${id}-answer`, "user", "A stale session is still visible", at),
+    msg(`${id}-answer2`, `${id}-reply`, "assistant", "Confirmed the stale row.", at),
+    msg(`${id}-reply2`, `${id}-answer2`, "user", "The stale session still shows after reconnect", at),
+  ], dir);
+  await turn("a", cwd);
+  await turn("b", cwd);
+  await turn("outside", other);
+  const host = createInsightsHost();
+  try {
+    const project = await host.projectFor(cwd), outside = await host.projectFor(other);
+    expect(await host.handlers.analysis({ project })).toMatchObject({ ok: true, value: { projects: [] } });
+    const candidates = await host.search(project, { terms: ["stale session"], limit: 8 });
+    const [first, second] = candidates;
+    if (!first || !second) throw new Error("Expected two repository sessions");
+    expect(candidates).toHaveLength(2);
+    const external = (await host.search(outside, { terms: ["stale session"], limit: 1 }))[0]!;
+    const suggestion = { id: "suggestion:session-list-state", kind: "Automation" as const, title: "Test session inventory transitions", user: "Reported a stale session row", agent: "Changed the session list update path", next: "Exercise reconciling the visible row with the active session after a reconnect.", checked: "Reviewed the current list integration tests.", episodes: [first.id, second.id] };
+    await expect(host.suggest(project, { ...suggestion, episodes: [first.id, external.id] })).rejects.toThrow("this repository");
+    await expect(host.suggest(project, { ...suggestion, episodes: [first.id, first.id] })).rejects.toThrow("distinct");
+    const alternative = (await host.search(project, { terms: ["still visible"], limit: 8 })).find(row => row.session.id === first.session.id)!;
+    await expect(host.suggest(project, { ...suggestion, episodes: [first.id, alternative.id] })).rejects.toThrow("at least 2 sessions");
+    await expect(host.suggest(project, suggestion)).resolves.toMatchObject({ sessions: 2 });
+    expect(await host.handlers.feedback({ project, signal: suggestion.id, value: "kept" })).toMatchObject({ ok: true });
+    host.close();
+    const reopened = createInsightsHost();
+    try {
+      expect(await reopened.handlers.analysis({ project: outside })).toMatchObject({ ok: true, value: { projects: [] } });
+      expect(await reopened.handlers.analysis({ project })).toMatchObject({ ok: true, value: { projects: [{ project: { id: project }, improvements: [{ id: suggestion.id, sessions: 2, feedback: "kept" }] }] } });
+      await reopened.suggest(project, { ...suggestion, checked: "Updated the current repository review notes." });
+      expect(await reopened.handlers.analysis({ project })).toMatchObject({ ok: true, value: { projects: [{ improvements: [{ id: suggestion.id, feedback: null }] }] } });
+    } finally { reopened.close(); }
+  } finally { host.close(); }
 });
 
 test("uses only actual intervening ancestry and emits bounded evidence ending at the observed reply", async () => {

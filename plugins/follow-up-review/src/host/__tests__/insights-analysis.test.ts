@@ -24,26 +24,25 @@ describe("repository improvements", () => {
       observe("b", "b2", { proposal: { id: "b", kind, decision: "approved", revised: true } }),
       observe("c", "c1", { proposal: { id: "c", kind, decision: "other", revised: false } }),
     ];
-    expect(summarizeAnalysis(events, defaultPolicy).projects[0]?.approvals).toMatchObject([
+    expect(summarizeAnalysis(events).projects[0]?.approvals).toMatchObject([
       { feature: kind, direct: 0, afterDiscussion: 1, revisedAndApproved: 1, revisedNotApproved: 0, open: 1, observed: 3 },
     ]);
-    expect(summarizeAnalysis(events.slice(1, 2), defaultPolicy).projects[0]?.approvals[0]?.afterDiscussion).toBe(0);
+    expect(summarizeAnalysis(events.slice(1, 2)).projects[0]?.approvals[0]?.afterDiscussion).toBe(0);
   });
 
-  it("groups actionable patterns by distinct session, and doesn't confuse cost with completion", () => {
+  it("keeps repeated signals as diagnostics rather than manufacturing recommendations", () => {
     const ui = { request: "Build a menu", assistant: "Mockup ready", reply: "Remove the shortcut hints and the command description" };
     const tool = { request: "Change the theme", assistant: "Tests passed", reply: "This took way too many tool calls. Why?" };
     expect(inspectTurn(tool, defaultPolicy)).toEqual(["tool-cost"]);
-    const summary = summarizeAnalysis([observe("a", "1", ui), observe("a", "2", ui), observe("b", "3", ui), observe("c", "4", tool)], defaultPolicy);
-    const row = summary.projects[0]?.improvements[0];
-    expect(row).toMatchObject({ id: "compact-ui", sessions: 2, episodes: 3, kind: "Prompt" });
-    expect(row?.evidence).toHaveLength(2);
-    expect(summary.projects[0]?.improvements.map(item => item.id)).not.toContain("tool-cost");
+    expect(inspectTurn(ui, defaultPolicy)).toEqual(["compact-ui"]);
+    const summary = summarizeAnalysis([observe("a", "1", ui), observe("a", "2", ui), observe("b", "3", ui), observe("c", "4", tool)]);
+    expect(summary.projects[0]?.improvements).toEqual([]);
   });
 
   it("checks explicit scope instead of treating any failure report as an unsupported claim", () => {
     const request = "Update README images";
-    expect(inspectTurn({ request, assistant: "Capture and lint checks passed", reply: "local pipeline failed" }, defaultPolicy)).toEqual(["verification-scope"]);
+    expect(inspectTurn({ request, assistant: "Capture and lint checks passed", reply: "local pipeline failed" }, defaultPolicy)).toEqual([]);
+    expect(inspectTurn({ request, assistant: "Local pipeline passed", reply: "You claimed the local pipeline passed but it failed." }, defaultPolicy)).toEqual(["verification-scope"]);
     expect(inspectTurn({ request, assistant: "Local E2E passed. GitHub CI hasn’t run this fix yet.", reply: "CI failed" }, defaultPolicy)).toEqual([]);
     expect(inspectTurn({ request, assistant: "Build looks good", reply: "Why do failed builds take so long?" }, defaultPolicy)).toEqual([]);
     expect(inspectTurn({ request, assistant: "Build passed", reply: "Yes troubleshoot the failed E2E test" }, defaultPolicy)).toEqual([]);
