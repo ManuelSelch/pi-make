@@ -35,6 +35,8 @@ function deferred<T>() {
 class InsightsDriver {
   private feedback: "kept" | "dismissed" | null = null;
   private methods = {
+    investigations: vi.fn<InsightsHandlers["investigations"]>().mockResolvedValue(ok([])),
+    decide: vi.fn<InsightsHandlers["decide"]>().mockResolvedValue(ok("Accepted")),
     local: vi.fn<InsightsHandlers["local"]>().mockResolvedValue(ok({ generatedAt: 0, ruleVersion: "1", projects,
       current: { start: "2026-04-01", end: "2026-04-30", daily: Array(30).fill(2) },
       previous: { start: "2026-03-02", end: "2026-03-31", daily: Array(30).fill(1) }, today: { date: "2026-05-01", count: 4 },
@@ -84,7 +86,35 @@ class InsightsDriver {
     else this.view = render(view);
   }
   reload() { this.view?.unmount(); this.view = undefined; this.open(); }
+  async checkInvestigation() {
+    const item = { id: "dialog-test", project, title: "Simplify dialog dismissal", summary: "Repeated controls", counter: "Other dialogs use Cancel", change: "Keep one visible option", targetPercent: 10, minimum: 10,
+      metric: { manual: "Duplicated controls", failures: 4, events: 12 }, baseline: { start: "2026-04-01", end: "2026-04-30", failures: 4, events: 12 }, after: null,
+      evidence: [{ id: "first", date: "2026-04-12", session: "a", worktree: "dialog", excerpt: "Already a close button" }] };
+    const event = { date: "2026-05-01", stage: "Proposed" as const };
+    this.methods.investigations.mockResolvedValueOnce(ok([{ ...item, stage: "Proposed", history: [event] }])).mockResolvedValue(ok([{ ...item, stage: "Accepted", history: [event, { ...event, stage: "Accepted" }] }]));
+    this.open();
+    expect(await screen.findByText(item.title)).toBeTruthy();
+    await this.click("Evidence (1)");
+    expect(screen.getByText("Already a close button")).toBeTruthy();
+    await this.click("Accept proposal");
+    expect(this.methods.decide).toHaveBeenCalledWith({ id: item.id, revision: 1, project: project.id, action: "accept" });
+    expect(await screen.findByRole("button", { name: "Mark implemented" })).toBeTruthy();
+    expect(this.methods.approve).not.toHaveBeenCalled();
+    const tracking = { ...item, stage: "Tracking" as const, implemented: event.date,
+      history: [event, { ...event, stage: "Accepted" as const }, { ...event, stage: "Tracking" as const, note: "Removed duplicate" }] };
+    this.methods.decide.mockResolvedValue(ok("Tracking"));
+    this.methods.investigations.mockResolvedValue(ok([tracking]));
+    await this.click("Mark implemented");
+    fireEvent.change(screen.getByLabelText("What changed today?"), { target: { value: "Removed duplicate" } });
+    await this.click("Save");
+    expect(this.methods.decide).toHaveBeenLastCalledWith({ id: item.id, revision: 2, project: project.id, action: "implement", note: "Removed duplicate" });
+    expect(await screen.findByText(/10 more observations needed/)).toBeTruthy();
+    await this.click("Evaluate");
+    expect(screen.getByText("Failures since change")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
+  }
   async checkImprovements() {
+    fireEvent.click(screen.getByRole("tab", { name: "Recommendations" }));
     const area = within(await screen.findByRole("region", { name: "Improvements for Sample project" }));
     expect(area.getByText("2 independent sessions / 3 episodes")).toBeTruthy();
     const approvals = within(screen.getByRole("region", { name: "Mockup approvals" }));
@@ -130,10 +160,12 @@ class InsightsDriver {
     expect(this.methods.local).toHaveBeenLastCalledWith({ project: project.id, refresh: false });
   }
   async shouldShowCounts() {
+    this.diagnostics();
     expect(await screen.findByText("60")).toBeTruthy();
     expect(screen.getByText(/4 of 60 prompts matched/)).toBeTruthy();
   }
-  async shouldShowCoverage(value: string) { expect(await screen.findByText(value)).toBeTruthy(); }
+  diagnostics() { fireEvent.click(screen.getByRole("tab", { name: "Diagnostics" })); }
+  async shouldShowCoverage(value: string) { this.diagnostics(); expect(await screen.findByText(value)).toBeTruthy(); }
   shouldShowConsent() {
     const dialog = within(screen.getByRole("dialog", { name: "Review before sending" }));
     expect(dialog.getByText(model.provider)).toBeTruthy();
@@ -148,7 +180,7 @@ class InsightsDriver {
   }
   shouldSendOnce() { expect(this.methods.approve).toHaveBeenCalledExactlyOnceWith({ id }); }
   shouldNotOverlapReads() { expect(this.methods.review).toHaveBeenCalledTimes(2); }
-  async shouldShowRunning() { expect(await screen.findByText(/Reviewing episodes/)).toBeTruthy(); }
+  async shouldShowRunning() { this.diagnostics(); expect(await screen.findByText(/Reviewing episodes/)).toBeTruthy(); }
   async shouldShowFindingsPage() {
     expect(await screen.findByRole("heading", { name: "Findings" })).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -173,6 +205,10 @@ vi.stubGlobal("matchMedia", (media: string) => ({
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 let app: InsightsDriver;
 beforeEach(() => { app = new InsightsDriver(); });
+
+test("opens on investigations and accepts a proposal separately from implementation", async () => {
+  await app.checkInvestigation();
+});
 
 test("finds projects by typing in the alphabetically sorted selector", async () => {
   app.open();
@@ -235,6 +271,7 @@ test("approval is not resent and durable work is recovered after reload", async 
 test("review polling waits for the previous read and refreshes saved counts off tab", async () => {
   vi.useFakeTimers();
   app.open();
+  app.diagnostics();
   await app.tick(0);
   const read = app.deferReview();
 
@@ -273,8 +310,9 @@ test("browse stays in the panel with cascading filters, pagination, and on-deman
   await app.shouldShowCounts();
 });
 
-test("episode review is the only review action on the overview", async () => {
+test("episode review remains available under Diagnostics", async () => {
   app.open();
+  app.diagnostics();
 
   expect(await screen.findByRole("button", { name: "Review new episodes" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Worktree review" })).toBeNull();

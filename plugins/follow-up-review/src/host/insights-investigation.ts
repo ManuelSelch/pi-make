@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { operations } from "../tracking-contract.js";
 import { excerpt, isFactorySetup, type AnalysisObservation } from "./insights-analysis.js";
 import type { Verdict } from "./insights-engine.js";
 import type { Attempt, Comparison, Trace } from "./insights-traces.js";
@@ -8,7 +9,6 @@ export interface InvestigationData {
 }
 export type InvestigationAction = "investigate" | "compare" | "timeline";
 const limit = z.number().int().min(1).max(6).default(3);
-export const operations = ["pipeline-json", "pipeline-direct", "pipeline-plain", "browser-body", "browser-expression", "edit-short", "edit-long"] as const;
 const alternatives: Record<Comparison, Comparison> = {
   "pipeline-json": "pipeline-direct", "pipeline-direct": "pipeline-json", "pipeline-plain": "pipeline-json",
   "browser-body": "browser-expression", "browser-expression": "browser-body", "edit-short": "edit-long", "edit-long": "edit-short",

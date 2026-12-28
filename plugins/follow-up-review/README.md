@@ -11,6 +11,15 @@
 - Completed reviews and job status are saved outside the checkout in `$PI_CODING_AGENT_DIR/pi-chat/session-insights/<port>.sqlite` (default agent directory `~/.pi/agent`). `PI_CHAT_SESSION_INSIGHTS_DB` can point at an absolute host-owned path. Review identity includes the episode, submitted evidence, provider, model, and rubric. Raw excerpts and pending consent are not stored. Interrupted requests require a fresh approval before submitting again.
 - Jev uses the existing Pi Session Analyzer checkout on the host and the configured **OpenRouter API key** (or `OPENROUTER_API_KEY`). `JEV_PROVIDER=typesafe` uses `TYPESAFE_API_KEY`. Local analysis does not require credentials or contact providers.
 
+## Saved investigations
+
+- **Investigations** opens first. Copy the agent prompt into a session in the intended repository. Reopen this tab after the agent saves a proposal. Existing recommendations and shared mockup approvals are under **Recommendations**; activity, episode consent and findings are under **Diagnostics**.
+- `session_insights` action `investigations` lists the current repository’s records. Action `propose` creates a new `investigation`: stable slug `id`, `title`, `summary`, `change`, `counter`, distinct `evidence` IDs from independent sessions, `metric`, `targetPercent` and `minimum` observations. Agents cannot accept, implement or evaluate through these tools.
+- Use `metric: {operation: "edit-short"}` for the failed-call rate over all matching attempts, not just paired sessions. Baseline: prior 30 complete days at proposal. Tracking: complete days after implementation within the latest 30 days. No calls is not success.
+- For manual metrics supply `metric: {manual: "Duplicate dismissals per reviewed dialog", failures: 4, events: 12}` with actual verified counts. Enter cumulative counts since implementation when evaluating.
+- Accepting does not apply changes. Record implementation separately with a note. Insufficient evidence stays in Tracking. Effective requires the minimum sample and a rate at or below target. Reopening retains earlier assessments.
+- SQLite stores authored summaries, notes, evidence references, baseline and decision snapshots. Avoid sensitive details. Excerpts resolve from current local history and can expire without removing the record.
+
 ## Investigation workflow
 
 - Use `session_insights` with `action: "audit"` first. The default scope is the current repository. Each `allProjects: true` audit, investigation, comparison or timeline requires interactive confirmation. These actions read the last 30 complete local days; they make no provider calls.

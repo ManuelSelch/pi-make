@@ -5,6 +5,8 @@ export function insightsRpc(request: PluginUIHost["request"]): InsightsHandlers 
   return {
     local: input => request(client => client.plugin(insightsContract).local(input)),
     review: input => request(client => client.plugin(insightsContract).review(input)),
+    investigations: input => request(client => client.plugin(insightsContract).investigations(input)),
+    decide: input => request(client => client.plugin(insightsContract).decide(input)),
     analysis: input => request(client => client.plugin(insightsContract).analysis(input)),
     feedback: input => request(client => client.plugin(insightsContract).feedback(input)),
     prepare: input => request(client => client.plugin(insightsContract).prepare(input)),

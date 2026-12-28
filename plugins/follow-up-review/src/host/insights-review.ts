@@ -16,7 +16,7 @@ type Store = ReturnType<typeof openInsightsStore>;
 type Candidate = { episode: Episode; evidence: EvidenceRow[]; fingerprint: string };
 type Job = { id: string; abort: AbortController };
 type Summary = Omit<ReviewOverview, "available" | "message" | "job">;
-type ReviewHandlers = Omit<InsightsHandlers, "local" | "analysis">;
+type ReviewHandlers = Omit<InsightsHandlers, "local" | "analysis" | "investigations" | "decide">;
 
 const limit = 40;
 const pageSize = 25;
@@ -118,6 +118,7 @@ function safePattern(pattern: string | null, evidence: EvidenceRow[]) {
 }
 
 export function createInsightsReview(options: Options): {
+  tracking(): Store["tracking"];
   verdicts(episodes: PreparedEpisode[]): Finding[];
   close(): void; feedbackFor: Store["feedback"]; suggestions: Store["suggestions"]; saveSuggestion: Store["saveSuggestion"]; handlers: ReviewHandlers;
 } {
@@ -192,6 +193,7 @@ export function createInsightsReview(options: Options): {
       resetStorage();
       coverage.clear();
     },
+    tracking() { return storage().tracking; },
     verdicts(episodes) { return savedFindings(storage(), episodes.map(candidate)); },
     feedbackFor(project) { return storage().feedback(project); },
     suggestions(project) { return storage().suggestions(project); },

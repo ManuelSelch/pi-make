@@ -5,6 +5,8 @@ import { type InsightsHandlers } from "../insights-contract.js";
 import type { Suggestion } from "../analysis-contract.js";
 import { buildEngine, type Verdict } from "./insights-engine.js";
 import { investigate, type InvestigationAction } from "./insights-investigation.js";
+import { present, propose, transition } from "./tracking.js";
+import { draftSchema } from "../tracking-contract.js";
 import { createInsightsJev } from "./insights-jev.js";
 import { createInsightsSource } from "./insights-local.js";
 import { createInsightsReview } from "./insights-review.js";
@@ -76,7 +78,28 @@ export function createInsightsHost(apiKey?: string) {
     return { analysis: { projects: visible, start: overview.current.start, end: overview.current.end, policyVersion: policy.version, coverage: engine.coverage, storageWarning },
       leads: engine.leads, eligible: new Set(episodes.map(row => row.id)) };
   }
+  async function trackingWindow(project: string | null) {
+    const { overview, observations, attempts, traces } = await scan(project);
+    return { start: overview.current.start, end: overview.current.end, today: overview.today.date, observations, attempts, traces };
+  }
   const handlers: InsightsHandlers = {
+    async investigations({ project }) {
+      try {
+        const data = await trackingWindow(project);
+        return { ok: true, value: getReview().tracking().list(project).map(item => present(item, data)) };
+      } catch { return unavailable(); }
+    },
+    async decide(input) {
+      try {
+        const data = await trackingWindow(input.project);
+        const store = getReview().tracking();
+        const item = store.list(input.project).find(row => row.id === input.id);
+        if (!item) return { ok: false, message: "Investigation not found." };
+        const next = transition(item, input, data, data.today);
+        store.save(next, input.revision);
+        return { ok: true, value: next.stage };
+      } catch { return { ok: false, message: "Could not save this decision. Refresh and check the status, target and sample size." }; }
+    },
     async local({ project, refresh }) {
       try { return { ok: true, value: (await scan(project, refresh)).overview }; }
       catch { return { ok: false, message: "Could not scan local sessions. Refresh to try again." }; }
@@ -99,6 +122,13 @@ export function createInsightsHost(apiKey?: string) {
   };
   return {
     handlers, projectFor,
+    async propose(project: string, raw: unknown) {
+      const draft = draftSchema.parse(raw);
+      const data = await trackingWindow(project);
+      const item = propose(project, draft, data, (await policies()).forProject(project).minimumSessions, data.today);
+      getReview().tracking().save(item, 0);
+      return { id: item.id, stage: item.stage, baseline: item.baseline };
+    },
     async investigate(project: string | null, action: InvestigationAction, input: unknown) {
       const { observations, attempts, traces, episodes, overview } = await scan(project);
       const { start, end } = overview.current;
