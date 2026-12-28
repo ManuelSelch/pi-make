@@ -56,6 +56,9 @@ export class WebSocketTransport {
       archiveAndClose: (ids, action) => scope.archiveAndClose(ids.map(id => this.publisher.rawId(id)), action),
     }), options, archives => this.publisher.scopedArchiveCompleted(archives));
   }
+  refreshProjects(): Promise<void> {
+    return this.publisher.refreshProjects();
+  }
   sessionKey(sessionId: string): string {
     return this.chat.captureSnapshot(this.publisher.rawId(sessionId)).sessionId;
   }

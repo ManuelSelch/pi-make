@@ -7,13 +7,15 @@ import { createWorktreeController } from "../host/commands/worktree-controller.j
 import { registerWorktreeTools } from "../host/commands/worktree-tools.js";
 
 const registerHandoffs = createWorktreeSessionTools();
-function sessionTools(pi: Pick<ExtensionAPI, "on" | "registerTool" | "registerCommand">, sessions: PluginAgentSessions) {
-  const controller = createWorktreeController();
-  registerWorktreeCommands(pi, controller, sessions.signal);
-  registerWorktreeTools(pi, controller);
-  registerHandoffs(pi, sessions);
-}
-
-export function createPlugin(services: WorktreesServices) {
-  return { plugin: createWorktreesPlugin(services), rpcContracts: [worktreesContract], sessionTools };
+export function createPlugin(services: WorktreesServices & { refreshProjects(): Promise<void> }) {
+  return {
+    plugin: createWorktreesPlugin(services),
+    rpcContracts: [worktreesContract],
+    sessionTools(pi: Pick<ExtensionAPI, "on" | "registerTool" | "registerCommand">, sessions: PluginAgentSessions) {
+      const controller = createWorktreeController();
+      registerWorktreeCommands(pi, controller, sessions.signal, services);
+      registerWorktreeTools(pi, controller);
+      registerHandoffs(pi, sessions);
+    },
+  };
 }

@@ -61,7 +61,32 @@ it.each([true, false])("cleans up a merged checkout only after review is confirm
 
   await driver.finishCleanup(approval, confirmed);
 
-  await driver.shouldKeepWorktree(!confirmed, !confirmed);
+  if (confirmed) await driver.shouldFinishCleanup();
+  else await driver.shouldKeepWorktree(true, true);
+});
+
+it("runs a prompt in the same session while approved cleanup is still deleting", async () => {
+  const deletion = await driver.pauseWorktreeDeletion();
+  const selector = await driver.openCleanup();
+  const approval = await driver.reviewCleanup(selector);
+
+  try {
+    const confirmed = driver.finishCleanup(approval, true);
+    await Promise.all([confirmed, deletion.started.then(() => driver.shouldChatDuringCleanup())]);
+    await driver.shouldRejectDuplicateCleanup();
+  } finally { deletion.release(); }
+
+  await driver.shouldFinishCleanup();
+});
+
+it("skips a cleanup target that gained an open session during confirmation", async () => {
+  const selector = await driver.openCleanup();
+  const approval = await driver.reviewCleanup(selector);
+
+  await driver.openSessionInCleanupTarget();
+  await driver.finishCleanup(approval, true);
+
+  await driver.shouldSkipWorktreeWithOpenSession();
 });
 
 it("keeps the checkout if the plugin is disabled while cleanup awaits confirmation", async () => {

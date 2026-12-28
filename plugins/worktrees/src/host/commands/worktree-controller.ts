@@ -12,13 +12,16 @@ import {
   deleteLocalBranch,
   isBranchMerged,
   isDirty,
+  isDirtyAsync,
   listWorktrees,
+  listWorktreesAsync,
   mergeBranch,
   removeWorktree,
   repoToplevel,
 } from "./git.js";
 import { runMerge, type MergeDeps, type MergeOutcome } from "./merge.js";
-import { runCleanup, type CleanupCandidate, type CleanupOutcome, type CleanupSelection, type CleanupProgress } from "./cleanup.js";
+import { runCleanup, type ApprovedCleanupTarget, type CleanupCandidate, type CleanupOutcome, type CleanupProgress } from "./cleanup.js";
+import type { WorktreesServices } from "../index.js";
 import { withUiLock } from "./ui-lock.js";
 
 type UiContext = ExtensionContext;
@@ -37,11 +40,11 @@ export interface WorktreeController {
   remove(ctx: UiContext, targetName: string, signal?: AbortSignal): Promise<string>;
   cleanupCandidates(ctx: UiContext): CleanupCandidate[];
   cleanup(
-    ctx: UiContext,
-    selections: CleanupSelection[],
-    approvedDirtyPaths: ReadonlySet<string>,
-    signal?: AbortSignal,
-    onProgress?: (progress: CleanupProgress) => void,
+    cwd: string,
+    selections: ApprovedCleanupTarget[],
+    withSessionScope: WorktreesServices["withSessionScope"],
+    signal: AbortSignal,
+    onProgress: (progress: CleanupProgress) => void,
   ): Promise<CleanupOutcome>;
 }
 
@@ -126,19 +129,28 @@ export function createWorktreeController(): WorktreeController {
   }
 
   async function cleanup(
-    ctx: UiContext,
-    selections: CleanupSelection[],
-    approvedDirtyPaths: ReadonlySet<string>,
-    signal?: AbortSignal,
-    onProgress?: (progress: CleanupProgress) => void,
+    cwd: string,
+    selections: ApprovedCleanupTarget[],
+    withSessionScope: WorktreesServices["withSessionScope"],
+    signal: AbortSignal,
+    onProgress: (progress: CleanupProgress) => void,
   ): Promise<CleanupOutcome> {
-    requireRepo(ctx);
-    return runCleanup(ctx.cwd, selections, approvedDirtyPaths, {
+    return runCleanup(cwd, selections, {
+      signal,
       onProgress,
-      listWorktrees: () => list(ctx.cwd),
-      isDirty,
-      removeWorktree: (path, force) => removeWorktree(ctx.cwd, path, force, { signal }),
-      deleteBranch: (branch) => deleteLocalBranch(ctx.cwd, branch, { signal }),
+      listWorktrees: () => listWorktreesAsync(cwd, signal),
+      isDirty: path => isDirtyAsync(path, signal),
+      async removeWorktree(path, force) {
+        try {
+          return await withSessionScope([path], async ({ sessions }) => sessions.length
+            ? { ok: false, output: "Close sessions in this worktree before removing it." }
+            : removeWorktree(cwd, path, force, { signal }), { includeDescendants: true });
+        } catch (error) {
+          if ((error as { code?: string })?.code !== "sessionBusy") throw error;
+          return { ok: false, output: "A session is using this worktree." };
+        }
+      },
+      deleteBranch: branch => deleteLocalBranch(cwd, branch, { signal }),
     });
   }
 

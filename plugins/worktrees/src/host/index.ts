@@ -25,7 +25,7 @@ export interface WorktreesServices {
   relocateSession(sessionId: string, projectPath: string): Promise<string>;
   archiveSession(sessionPath: string, archived: boolean): Promise<void>;
   getSessions(projectPaths: readonly string[]): Promise<WorktreeSessionRecord[]>;
-  withSessionScope<T>(projectPaths: readonly string[], operation: (scope: WorktreeSessionScope) => Promise<T>): Promise<T>;
+  withSessionScope<T>(projectPaths: readonly string[], operation: (scope: WorktreeSessionScope) => Promise<T>, options?: { includeDescendants?: boolean }): Promise<T>;
 }
 
 interface Recovery { projectPath: string; sourceSessionPath?: string; relocate: boolean }
