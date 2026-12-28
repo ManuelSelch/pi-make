@@ -48,7 +48,7 @@ test("lists, adds and removes repositories from settings without a session or co
   }
   rpc.settings.mockResolvedValueOnce({ kind: "missing-workflow", branch: "main", accounts: [] });
   await chooseBeta();
-  expect((await screen.findByRole("alert")).textContent).toContain("No GitHub Actions push workflow found on “main”.");
+  expect((await screen.findByRole("alert")).textContent).toBe("Add a GitHub Actions push workflow on “main”.");
   expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await chooseBeta();
@@ -56,7 +56,7 @@ test("lists, adds and removes repositories from settings without a session or co
   fireEvent.click(screen.getByRole("option", { name: "Pi" }));
   rpc.configure.mockResolvedValueOnce({ kind: "pipeline-unavailable", accounts: [] });
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
-  expect((await screen.findByRole("alert")).textContent).toContain("could not find the Pi pipeline extension on Home");
+  expect((await screen.findByRole("alert")).textContent).toBe("Install the Pi pipeline extension on Home.");
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
   expect(rpc.settings).toHaveBeenCalledWith({ repositoryId: "beta" });
