@@ -52,9 +52,14 @@ test("identifies one actual push workflow for the default branch without guessin
   const relevant = { path: ".github/workflows/tests.yml", source: "on:\n  push:\n    branches: [main]\n  pull_request:" };
   const skipped = { path: ".github/workflows/other.yml", source: "on:\n  push:\n    branches: [dev]" };
   expect(selectCiWorkflow([relevant, skipped], "main")).toBe("tests.yml");
-  expect(() => selectCiWorkflow([relevant, { ...relevant, path: ".github/workflows/ci.yml" }], "main")).toThrow("exactly one");
-  expect(() => selectCiWorkflow([skipped], "main")).toThrow("exactly one");
-  expect(() => selectCiWorkflow([{ path: "path.yml", source: "on:\n  push:\n    paths: ['src/**']" }], "main")).toThrow("Path-filtered");
+  expect(() => selectCiWorkflow([relevant, { ...relevant, path: ".github/workflows/ci.yml" }], "main"))
+    .toThrow(expect.objectContaining({ kind: "ambiguous-workflow", branch: "main" }));
+  expect(() => selectCiWorkflow([skipped], "main"))
+    .toThrow(expect.objectContaining({ kind: "missing-workflow", branch: "main" }));
+  for (const source of ["on:\n  push:\n    paths: ['src/**']", "on:\n  push:\n    branches: ['release/*']", "on: ["]) {
+    expect(() => selectCiWorkflow([{ path: "ci.yml", source }], "main"))
+      .toThrow(expect.objectContaining({ kind: "unsupported-workflow", branch: "main" }));
+  }
 });
 
 test("normalizes the GitHub target but excludes misleading origins and credentials", () => {
