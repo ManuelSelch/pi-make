@@ -30,6 +30,7 @@ function fixture() {
     checkout: async () => "/work", session: async () => ({ sessionId: "session", sessionPath: "/saved" }),
     prompt: async () => { await control.report("session", { kind: "ready" }); },
     replyNotice: vi.fn(async () => {}),
+    archiveSession: vi.fn<Ports["archiveSession"]>().mockResolvedValue(undefined),
     integrate: async () => ({ kind: "ready", candidate: { sha: "candidate", base: "base" } }),
     check: checked, inspect, push, ci, published: async () => false, describe: () => ({ branch: "main", target: "origin/main", todo: "todo", progress: "doing", review: "review", done: "done", factory: "factory", reviewer: "human", retries: 1, ciTimeoutMs: 1000 }),
   };
@@ -314,6 +315,53 @@ test("repairs locally then waits across a restart for approval before any push",
   expect(f.push).toHaveBeenCalledTimes(1);
   expect(f.ci).toHaveBeenCalledWith("candidate", expect.any(AbortSignal));
   expect(f.status()).toBe("done");
+});
+
+test("archives the saved session only after green CI and durable completion", async () => {
+  const f = fixture();
+  f.ci.mockResolvedValue({ outcome: "waiting" });
+  const save = vi.spyOn(f.ports, "save");
+  await f.start(8);
+  await f.approve();
+  await f.tick(5);
+  expect(f.ports.archiveSession).not.toHaveBeenCalled();
+
+  f.ci.mockResolvedValue({ outcome: "green" });
+  await f.tick();
+  expect(f.ports.archiveSession).not.toHaveBeenCalled();
+  save.mockClear();
+  await f.tick(2);
+
+  expect(f.status()).toBe("done");
+  expect(f.control.board().recent).toMatchObject([{ outcome: "done", sessionPath: "/saved" }]);
+  expect(f.ports.archiveSession).toHaveBeenCalledExactlyOnceWith("/saved");
+  expect(save).toHaveBeenCalledBefore(vi.mocked(f.ports.archiveSession));
+});
+
+test("retries interrupted session archival without undoing Done or archiving cancelled and existing history", async () => {
+  const f = fixture();
+  vi.mocked(f.ports.archiveSession).mockRejectedValueOnce(new Error("Session busy"));
+  await f.start(8);
+  await f.approve();
+  await f.tick(5);
+  expect(f.ports.archiveSession).toHaveBeenCalledTimes(1);
+  expect(f.runs[0]).toMatchObject({ step: "done", archivePending: true });
+  expect(f.status()).toBe("done");
+  await f.tick();
+  expect(f.ports.archiveSession).toHaveBeenCalledTimes(1);
+
+  f.runs.push(
+    { id: "old", title: "Already completed", ticket: "T-2", step: "done", since: 0, attempts: 0, sessionPath: "/old" },
+    { id: "cancelled", title: "Cancelled", ticket: "T-3", step: "cancelled", since: 0, attempts: 0, sessionPath: "/cancelled" },
+  );
+  f.restart();
+  expect(f.control.needsTick()).toBe(true);
+  await Promise.all([f.tick(), f.tick()]);
+  f.restart();
+  await f.tick();
+
+  expect(vi.mocked(f.ports.archiveSession).mock.calls).toEqual([["/saved"], ["/saved"]]);
+  expect(f.control.needsTick()).toBe(false);
 });
 
 test.each([false, true])("a moved base keeps run approval with reused=%s", async reused => {

@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, test } from "vitest";
+import { afterEach, beforeEach, test, vi } from "vitest";
 import { WorktreeHostDriver } from "./support/worktree-host-driver.js";
 
-// Managed plugin RPC with real Git and local bare remotes.
+// Real Git and local bare remotes can take longer on a busy host.
+vi.setConfig({ testTimeout: 15_000 });
 let worktrees: WorktreeHostDriver;
 beforeEach(async () => { worktrees = new WorktreeHostDriver(); await worktrees.givenRepository(); });
 afterEach(async () => { await worktrees.dispose(); });

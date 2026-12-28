@@ -20,6 +20,7 @@ const state = task.extend({
   pushOutcome: z.enum(["published", "not-published"]).optional(),
   since: z.number(), attempts: z.number().int().nonnegative(),
   worktree: z.string().optional(), sessionId: z.string().optional(), sessionPath: z.string().optional(),
+  archivePending: z.literal(true).optional(),
   turn: z.enum(["implement", "merge"]).optional(), inTurn: z.boolean().optional(), report: reportSchema.optional(),
   request: z.string().optional(), answer: z.string().optional(),
   issue: z.enum(["local", "ci", "merge", "question", "paused", "approval", "review"]).optional(),

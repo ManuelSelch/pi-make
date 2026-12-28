@@ -1,0 +1,12 @@
+.session-strip-home .home-sections:not([hidden]) { display: grid; align-items: start; gap: 20px; }
+.sessions-panel .mantine-Tabs-list { padding-inline: 8px; }
+.sessions-panel .mantine-Tabs-tab { padding: 9px 10px; font-size: 13px; font-weight: 650; }
+.sessions-panel .mantine-Tabs-tabSection { gap: 4px; }
+.session-tab-count { min-width: 20px; padding: 1px 5px; background: var(--quiet); color: var(--muted); border-radius: 4px; text-align: center; font-size: 11px; }
+.sessions-panel .session-row { padding: 7px 12px; min-height: 43px; }
+.sessions-panel .session-row:first-child { border-top: 0; }
+.sessions-panel .session-row:last-child { border-radius: 0 0 11px 11px; }
+.sessions-panel .mantine-Tabs-panel > .mantine-Button-root { margin: 6px 9px; }
+@media (max-width: 410px) {
+  .sessions-panel .mantine-Tabs-tab { padding-inline: 6px; }
+}

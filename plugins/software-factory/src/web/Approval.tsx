@@ -48,7 +48,7 @@ export function Approval({ host, scope, repository, id, close, refresh }: { host
   }
   return <Modal opened centered size="lg" title="Review Factory Run" onClose={close}>
     {review === undefined ? <Loader size="sm" aria-label="Loading candidate"/> : !review ?
-      <Alert color="orange" title="Candidate no longer available">No push was approved here. Check the Factory board for the current candidate.</Alert> :
+      <Alert color="orange" title="Candidate no longer available">No push was approved here. Check Factory on Home for the current candidate.</Alert> :
       <Stack gap="sm">
         <Group gap="xs" wrap="wrap" aria-label="Candidate and target">
           <Text size="xs" c="dimmed">{review.ticket}</Text>{repository && <Text size="xs">{repository}</Text>}

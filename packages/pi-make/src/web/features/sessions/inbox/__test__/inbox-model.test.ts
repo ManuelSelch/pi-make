@@ -1,5 +1,16 @@
 import { expect, it } from "vitest";
-import { hasSavedSession, historyRows, inboxRows, reconcileLater, type LaterEntry } from "../utils/inbox-model.js";
+import { hasSavedSession, historyRows, inboxRows, reconcileLater, unclaimedHomeSession, type InboxRow, type LaterEntry } from "../utils/inbox-model.js";
+
+it("hides only exact Home claims by live ID or saved path, even after reopening", () => {
+  const row: InboxRow = { key: "session", title: "Same title", primaryLabel: "Same title", project: "Same repository", status: "idle" };
+  const filter = unclaimedHomeSession([{ sessionId: "owned" }, { sessionPath: "/saved/run" }], [{ ...tab, sessionId: "reopened", sessionPath: "/saved/run" }]);
+  expect(filter({ ...row, sessionId: "owned" })).toBe(false);
+  expect(filter({ ...row, sessionId: "reopened" })).toBe(false);
+  expect(filter({ ...row, path: "/saved/run" })).toBe(false);
+  expect(filter({ ...row, path: "/saved/Run" })).toBe(true);
+  expect(filter({ ...row, sessionId: "other" })).toBe(true);
+  expect(unclaimedHomeSession([], [])({ ...row, sessionId: "owned" })).toBe(true);
+});
 import { loadLater, saveLater, laterStorageKey } from "../lib/later-storage.js";
 import type { ProjectCatalogue, Tab } from "../../../../types/view-types.js";
 

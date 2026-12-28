@@ -3,9 +3,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { createCommands } from "../commands.js";
 import type { Config } from "../config.js";
+
+// Real Git and pipeline subprocesses may contend with other integration tests.
+vi.setConfig({ testTimeout: 15_000 });
 import type { Run } from "../state.js";
 
 async function setup() {

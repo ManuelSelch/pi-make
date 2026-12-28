@@ -14,7 +14,10 @@ import { FakeRuntimeAdapter } from "../infra/fake-runtime-adapter.js";
 // A scoped plugin archive must update the published catalogue, not only the open-session inventory.
 const contract = defineRemoteContract({
   id: "scoped-archive", version: 1,
-  methods: { archive: { input: z.object({ projectPath: z.string() }).strict(), output: z.object({ closed: z.number().int() }).strict() } },
+  methods: {
+    archive: { input: z.object({ projectPath: z.string() }).strict(), output: z.object({ closed: z.number().int() }).strict() },
+    "archive-saved": { input: z.object({ path: z.string() }).strict(), output: z.boolean() },
+  },
 });
 
 let server: PiServer;
@@ -48,6 +51,10 @@ beforeEach(async () => {
           });
           return { closed };
         },
+        "archive-saved": async ({ path }) => {
+          await services.archiveSession(path, true);
+          return true;
+        },
       });
     } }),
   });
@@ -80,6 +87,19 @@ afterEach(async () => {
   client.stop();
   await server.close();
   await rm(root, { recursive: true, force: true });
+});
+
+test("archiving a saved session from a plugin publishes closure and updated history", async () => {
+  const canonical = await realpath(sessionPath);
+  const saved = () => client.getState().catalogue.projects.flatMap(project => project.sessions).find(session => session.path === canonical);
+  await expect.poll(saved).toMatchObject({ id: "one" });
+  expect(saved()?.archivedAt).toBeUndefined();
+  expect(client.getState().inventory).toHaveLength(1);
+
+  await expect(client.plugin(contract)["archive-saved"]({ path: sessionPath })).resolves.toBe(true);
+
+  await expect.poll(() => client.getState().inventory).toEqual([]);
+  await expect.poll(saved).toMatchObject({ archivedAt: expect.any(Number) });
 });
 
 test("a scoped archive marks saved history archived before publishing closure, even while the rescan is blocked", async () => {

@@ -1,36 +1,48 @@
 import { Text } from "@mantine/core";
 import { IconRobot } from "@tabler/icons-react";
-import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { definePlugin, type PluginUI, type PluginUIHost, type PluginUIProviderProps } from "@manuelselch/pi-sdk/plugins";
-import { factoryContract, type Board, type HomeBoard, type RunScope } from "../contract.js";
-import { FactoryBoard } from "./Board.js";
-import { FactoryHomeOverview, FactoryHomeSection } from "./HomeOverview.js";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { definePlugin, type PluginHomeSectionProps, type PluginHomeSessionLink, type PluginUI, type PluginUIHost, type PluginUIProviderProps } from "@manuelselch/pi-sdk/plugins";
+import { factoryContract, type HomeBoard, type SessionRun } from "../contract.js";
+import { FactoryHomeBoard } from "./HomeBoard.js";
+import { FactorySessionRun } from "./SessionRun.js";
+import { homeStyles } from "./home-styles.js";
 import { Approval } from "./Approval.js";
 import { FactorySettings } from "./Settings.js";
-import { boardStyles } from "./styles.js";
-import type { RunAction, SessionLink } from "./RunActions.js";
+import type { SessionLink } from "./RunActions.js";
 
 const Host = createContext<PluginUIHost | null>(null);
 function Provider({ host, children }: PluginUIProviderProps<ReactNode>) {
   return <Host.Provider value={host}>{children}</Host.Provider>;
 }
-function FactoryPanel() {
+function FactoryTranscriptEnd() {
   const host = useContext(Host);
-  return host && <ConnectedPanel host={host}/>;
+  const sessionId = host?.activeSessionId;
+  return host?.connected && sessionId ? <ConnectedSession key={sessionId} host={host} sessionId={sessionId}/> : null;
 }
-function FactoryHome() {
+function FactoryHome(props: PluginHomeSectionProps) {
   const host = useContext(Host);
-  return host && <ConnectedHome host={host}/>;
+  return host?.connected ? <ConnectedHome host={host} {...props}/> : <HomeSection><Text role="status" size="sm" c="dimmed">Factory server disconnected.</Text></HomeSection>;
+}
+function HomeSection({ children }: { children: ReactNode }) {
+  return <section aria-label="Tiny Software Factory">
+    <style>{homeStyles}</style>
+    <h2 className="sf-home-title"><IconRobot size={17} aria-hidden/> Tiny Software Factory</h2>
+    {children}
+  </section>;
+}
+function canOpenRunSession(host: Pick<PluginUIHost, "sessions" | "openSavedSession">, run: SessionLink) {
+  return Boolean(run.sessionId && host.sessions.some(session => session.sessionId === run.sessionId) || run.sessionPath && host.openSavedSession);
+}
+export function claimedFactorySessions(snapshot: HomeBoard | undefined, host: Pick<PluginUIHost, "sessions" | "openSavedSession">): PluginHomeSessionLink[] {
+  if (snapshot?.status !== "ready") return [];
+  return snapshot.repositories.flatMap(repo => repo.board.status === "ready" ? repo.board.active
+    .filter(run => run.phase !== "Done" && canOpenRunSession(host, run)).map(({ sessionId, sessionPath }) => ({ sessionId, sessionPath })) : []);
 }
 function openRunSession(host: PluginUIHost, run: SessionLink) {
   if (run.sessionId && host.sessions.some(session => session.sessionId === run.sessionId)) { host.focusSession(run.sessionId); host.focusComposer(); }
   else if (run.sessionPath) host.openSavedSession?.(run.sessionPath);
 }
-async function submitRunAction(request: PluginUIHost["request"], refresh: () => void, scope: RunScope, action: RunAction, id: string) {
-  try { return await request(client => client.plugin(factoryContract)[action]({ ...scope, id })); }
-  finally { refresh(); }
-}
-function ConnectedHome({ host }: { host: PluginUIHost }) {
+function ConnectedHome({ host, setClaimedSessions }: { host: PluginUIHost } & PluginHomeSectionProps) {
   const [snapshot, setSnapshot] = useState<HomeBoard>();
   const [review, setReview] = useState<{ id: string; repository: string; repositoryId: string }>();
   const [refreshKey, refreshBoard] = useState(0);
@@ -51,62 +63,60 @@ function ConnectedHome({ host }: { host: PluginUIHost }) {
     void poll();
     return () => { stale = true; clearTimeout(timer); };
   }, [connected, request, refreshKey]);
-  if (!connected || !snapshot) return <FactoryHomeSection><Text role="status" size="sm" c="dimmed">{connected ? "Loading factory…" : "Factory server disconnected."}</Text></FactoryHomeSection>;
-  return <>
-    <FactoryHomeOverview snapshot={snapshot} reloadQueue={async repositoryId => {
+  const { sessions, openSavedSession } = host;
+  useLayoutEffect(() => {
+    setClaimedSessions(claimedFactorySessions(snapshot, { sessions, openSavedSession }));
+  }, [setClaimedSessions, snapshot, sessions, openSavedSession]);
+  useLayoutEffect(() => () => setClaimedSessions([]), [setClaimedSessions]);
+  return <HomeSection>
+    {!snapshot ? <Text role="status" size="sm" c="dimmed">Loading Factory…</Text>
+    : <FactoryHomeBoard snapshot={snapshot} canOpenSession={run => canOpenRunSession(host, run)} reloadQueue={async repositoryId => {
       try { return await request(client => client.plugin(factoryContract)["reload-queue"]({ repositoryId })); }
       finally { refresh(); }
-    }} runAction={(repo, action, id) => submitRunAction(request, refresh, { repositoryId: repo.repositoryId }, action, id)} openSession={run => openRunSession(host, run)} openReview={(repo, run) => setReview({ id: run.id, repositoryId: repo.repositoryId, repository: repo.repository })} retryChecks={async (repo, run) => {
+    }} cancelRun={async (repo, id) => {
+      try { return await request(client => client.plugin(factoryContract)["cancel-run"]({ repositoryId: repo.repositoryId, id })); }
+      finally { refresh(); }
+    }} openSession={run => openRunSession(host, run)} openReview={(repo, run) => setReview({ id: run.id, repositoryId: repo.repositoryId, repository: repo.repository })} retryChecks={async (repo, run) => {
       try { return await request(client => client.plugin(factoryContract)["retry-checks"]({ repositoryId: repo.repositoryId, id: run.id })); }
       finally { refresh(); }
-    }}/>
+    }}/>}
     {review && <Approval key={`${review.repositoryId}/${review.id}`} host={host} scope={{ repositoryId: review.repositoryId }} repository={review.repository}
       id={review.id} close={() => setReview(undefined)} refresh={refresh}/>}
-  </>;
+  </HomeSection>;
 }
 function Settings() {
   const host = useContext(Host);
   return host?.connected ? <FactorySettings host={host}/> : <Text size="sm" c="dimmed">Factory server disconnected.</Text>;
 }
-function ConnectedPanel({ host }: { host: PluginUIHost }) {
-  const [review, setReview] = useState<{ id: string; sessionId: string }>();
-  const [refreshKey, refreshBoard] = useState(0);
-  const refresh = useCallback(() => refreshBoard(key => key + 1), []);
-  const [snapshot, setSnapshot] = useState<{ sessionId: string; board: Board }>();
-  const sessionId = host.activeSessionId;
-  const { request, connected } = host;
+function ConnectedSession({ host, sessionId }: { host: PluginUIHost; sessionId: string }) {
+  const [snapshot, setSnapshot] = useState<SessionRun | null>(null);
+  const [refreshKey, refreshSession] = useState(0);
+  const refresh = useCallback(() => refreshSession(key => key + 1), []);
+  const { request } = host;
   useEffect(() => {
-    if (!sessionId || !connected) return;
     let stale = false;
     let timer: ReturnType<typeof setTimeout>;
-    const refresh = async () => {
+    async function poll() {
       try {
-        const board = await request(client => client.plugin(factoryContract).board({ sessionId }));
-        if (!stale) setSnapshot({ sessionId, board });
+        const value = await request(client => client.plugin(factoryContract)["session-run"]({ sessionId }));
+        if (!stale) setSnapshot(value);
       } catch {
-        if (!stale) setSnapshot(old => ({ sessionId, board: { branch: "main", active: [], recent: [], queue: [], ...(old?.sessionId === sessionId ? old.board : {}), status: "unavailable" } }));
-      } finally { if (!stale) timer = setTimeout(() => { void refresh(); }, 2_500); }
-    };
-    void refresh();
+        if (!stale) setSnapshot(old => old && { ...old, status: "unavailable" });
+      } finally { if (!stale) timer = setTimeout(() => { void poll(); }, 2_500); }
+    }
+    void poll();
     return () => { stale = true; clearTimeout(timer); };
-  }, [sessionId, request, connected, refreshKey]);
-  const board = snapshot?.sessionId === sessionId ? snapshot?.board : undefined;
-  if (!connected || !board) return <Text role="status" p="md" size="sm" c="dimmed">{connected ? "Loading factory…" : "Factory server disconnected."}</Text>;
-  return <><style>{boardStyles}</style><FactoryBoard board={board} runAction={sessionId ? (action, id) => submitRunAction(request, refresh, { sessionId }, action, id) : undefined} retryChecks={async id => {
-    if (!sessionId) return false;
-    try { return await request(client => client.plugin(factoryContract)["retry-checks"]({ sessionId, id })); }
-    finally { refresh(); }
-  }} openReview={id => { if (sessionId) setReview({ id, sessionId }); }} openSession={run => openRunSession(host, run)}/>
-  {review && review.sessionId === sessionId && <Approval key={`${review.sessionId}/${review.id}`} host={host}
-    scope={{ sessionId: review.sessionId }} id={review.id} close={() => setReview(undefined)} refresh={refresh}/>}</>;
+  }, [sessionId, request, refreshKey]);
+  return snapshot ? <FactorySessionRun key={snapshot.run.id} snapshot={snapshot} host={host} sessionId={sessionId} refresh={refresh}/> : null;
 }
 
 const web = {
   Provider,
   Settings,
-  contributions: [{ id: "software-factory.board", label: "Factory", placement: "side-panel", Icon: () => <IconRobot size={16}/>,
-    available: context => context.view === "transcript", Component: FactoryPanel },
-    { id: "software-factory.home", placement: "home.section", Component: FactoryHome }],
+  contributions: [
+    { id: "software-factory.home", placement: "home.section", layout: "lead", Component: FactoryHome },
+    { id: "software-factory.session", placement: "session.transcript-end", Component: FactoryTranscriptEnd },
+  ],
 } satisfies PluginUI<ReactNode>;
 export const factoryPlugin = definePlugin({ id: "software-factory", provides: [factoryContract], web: () => web });
 export { factoryContract };

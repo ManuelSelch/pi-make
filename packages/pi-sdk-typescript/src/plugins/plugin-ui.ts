@@ -3,7 +3,7 @@ import type { PiClient } from "../client.js";
 import type { CancellationSignal } from "../platform.js";
 
 export type CommandPlacement = "menus" | "projects" | "home";
-export type PluginUIPlacement = "settings.feature-toggles" | "settings.agent-access" | "side-panel" | "home.tab" | "home.section" | "session.header-context" | "session.header-actions";
+export type PluginUIPlacement = "settings.feature-toggles" | "settings.agent-access" | "side-panel" | "home.tab" | "home.section" | "session.header-context" | "session.header-actions" | "session.transcript-end";
 
 export interface PluginUIContext {
   readonly view: "home" | "transcript";
@@ -55,6 +55,16 @@ export interface PluginSidePanelTabs {
   keep?(id: string): void;
 }
 
+export interface PluginHomeSessionLink {
+  readonly sessionId?: string;
+  readonly sessionPath?: string;
+}
+
+export interface PluginHomeSectionProps {
+  /** Sessions reachable from this contribution; exclude exact matches from Home's inbox only. */
+  setClaimedSessions(links: readonly PluginHomeSessionLink[]): void;
+}
+
 export type PluginUIContribution<View> = {
   readonly id: string;
 } & ({
@@ -84,6 +94,12 @@ export type PluginUIContribution<View> = {
 } | {
   /** In-flow content alongside Home activity, without an active session. */
   readonly placement: "home.section";
+  /** Full-width lead content above session activity. */
+  readonly layout?: "lead";
+  Component(props: PluginHomeSectionProps): View;
+} | {
+  /** Live session controls after transcript messages, before the scroll anchor. */
+  readonly placement: "session.transcript-end";
   Component(): View;
 } | {
   /** Replaces the contextual header fragment; only shown for an active session. */

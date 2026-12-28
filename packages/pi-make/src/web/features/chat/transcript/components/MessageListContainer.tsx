@@ -1,6 +1,6 @@
 import { selectTranscript } from "../../../../app/stores/chat-selectors.js";
 import type { MessageImage } from "@manuelselch/pi-sdk";
-import { PluginMessageImages } from "../../../../app/plugins/PluginProvider.js";
+import { PluginMessageImages, PluginUIOutlet } from "../../../../app/plugins/PluginProvider.js";
 import { Container } from "@mantine/core";
 import { useCallback } from "react";
 import { useAppController } from "../../../../app/AppControllerContext.js";
@@ -36,6 +36,7 @@ export function MessageListContainer({ footerHeight }: MessageListContainerProps
         compact={density === "compact"}
         renderImages={renderImages}
       />
+      {state.sessionId && <PluginUIOutlet key={`transcript-controls:${state.sessionId}`} placement="session.transcript-end" />}
       <div ref={bottomRef} aria-hidden="true" />
     </Container>
   );

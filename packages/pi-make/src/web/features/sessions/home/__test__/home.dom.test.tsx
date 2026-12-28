@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { MantineProvider } from "@mantine/core";
+import { useLayoutEffect } from "react";
+import type { PluginHomeSectionProps } from "@manuelselch/pi-sdk/plugins";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Home } from "../components/Home.js";
@@ -38,6 +40,30 @@ it("shows Activity and a contributed Home section together without switching vie
   expect(screen.getByRole("region", { name: "Ready" })).toBeDefined();
   expect(screen.getByRole("region", { name: "Factory" })).toBeDefined();
   expect(screen.queryByRole("tablist")).toBeNull();
+});
+
+it("places Sessions before a leading Home section without adding a tab", () => {
+  render(<MantineProvider><Home sections={[{ id: "factory.home", placement: "home.section", layout: "lead", Component: () => <section aria-label="Tiny Software Factory">Factory runs</section> }]}>
+    <p>Ready conversations</p>
+  </Home></MantineProvider>);
+  const factory = screen.getByRole("region", { name: "Tiny Software Factory" });
+  const activity = screen.getByRole("region", { name: "Session activity" });
+  expect(activity.compareDocumentPosition(factory) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.queryByRole("tablist")).toBeNull();
+});
+
+it("releases Home session claims when their contribution disappears", () => {
+  function Factory({ setClaimedSessions }: PluginHomeSectionProps) {
+    useLayoutEffect(() => { setClaimedSessions([{ sessionId: "linked" }]); }, [setClaimedSessions]);
+    return <p>Factory runs</p>;
+  }
+  const view = (show: boolean) => <MantineProvider><Home sections={show ? [{
+    id: "factory.home", placement: "home.section", layout: "lead", Component(props) { return <Factory {...props}/>; },
+  }] : []} renderActivity={({ claimedSessions }) => <p>{claimedSessions.length ? "Independent sessions" : "All sessions"}</p>}/></MantineProvider>;
+  const { rerender } = render(view(true));
+  expect(screen.getByText("Independent sessions")).toBeDefined();
+  rerender(view(false));
+  expect(screen.getByText("All sessions")).toBeDefined();
 });
 
 it("retains plugin Home commands without a generic session action", () => {

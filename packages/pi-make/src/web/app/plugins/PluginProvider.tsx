@@ -1,5 +1,5 @@
 import { Component, createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { CommandPlacement, PluginCommand, PluginCommandDefinition, PluginUI, PluginUIHost, PluginUIPlacement, PluginUIContext, PluginComposerContext, PluginComposerContribution, PluginMessageImagesProps, PluginWidgetLinkAction, PluginWidgetLinkContext, PluginFileLink, PluginFileLinkContext, PluginSidePanelProps, PluginSidePanelTabs, PluginSessionArchiveOption } from "@manuelselch/pi-sdk/plugins";
+import type { CommandPlacement, PluginCommand, PluginCommandDefinition, PluginUI, PluginUIHost, PluginUIPlacement, PluginUIContext, PluginComposerContext, PluginComposerContribution, PluginMessageImagesProps, PluginWidgetLinkAction, PluginWidgetLinkContext, PluginFileLink, PluginFileLinkContext, PluginSidePanelProps, PluginSidePanelTabs, PluginSessionArchiveOption, PluginHomeSectionProps } from "@manuelselch/pi-sdk/plugins";
 import type { LoadedPluginUI } from "./load-plugin-ui.js";
 import { Bridge, BridgeOutlet, BridgePortals, Channel, useChannel } from "./plugin-bridge.js";
 
@@ -30,6 +30,8 @@ class Activation {
       // eslint-disable-next-line @typescript-eslint/naming-convention
       : item.placement === "home.tab" ? { ...item, Component: this.bind(item.Component), Icon: this.bind(item.Icon) }
       // eslint-disable-next-line @typescript-eslint/naming-convention
+      : item.placement === "home.section" ? { ...item, Component: this.bindHomeSection(item.Component) }
+      // eslint-disable-next-line @typescript-eslint/naming-convention
       : { ...item, Component: this.bind(item.Component) });
   }
   bindSidePanel(renderer: (props: PluginSidePanelProps<ReactNode>) => ReactNode) {
@@ -38,6 +40,14 @@ class Activation {
     return function BoundSidePanel({ active, renderToolbar, RefreshAction }: PluginSidePanelProps<ReactNode>) {
       const render = useCallback(() => <Renderer active={active} renderToolbar={renderToolbar} RefreshAction={RefreshAction} />, [active, renderToolbar, RefreshAction]);
       return <BridgeOutlet bridge={bridge} render={render} />;
+    };
+  }
+  bindHomeSection(renderer: (props: PluginHomeSectionProps) => ReactNode) {
+    const bridge = this.bridge;
+    const Renderer = renderer;
+    return function BoundHomeSection({ setClaimedSessions }: PluginHomeSectionProps) {
+      const render = useCallback(() => <Renderer setClaimedSessions={setClaimedSessions}/>, [setClaimedSessions]);
+      return <BridgeOutlet bridge={bridge} render={render}/>;
     };
   }
   bind(renderer: () => ReactNode) {
@@ -322,7 +332,7 @@ export function usePluginHomeSections() {
 }
 export function PluginUIOutlet({ placement, fallback = null }: { placement: Exclude<PluginUIPlacement, "side-panel" | "home.tab" | "home.section">; fallback?: ReactNode }) {
   const contributions = usePlugins().available.flatMap(slot => slot.activation.contributions)
-    .filter(item => item.placement !== "side-panel")
+    .filter(item => item.placement !== "side-panel" && item.placement !== "home.section" && item.placement !== "home.tab")
     .filter(item => item.placement === placement);
   return contributions.length ? <>{contributions.map(item => <item.Component key={item.id} />)}</> : fallback;
 }

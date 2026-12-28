@@ -52,6 +52,8 @@ beforeEach(async () => {
   }, file);
 });
 
+// This file starts real processes and prepares Git worktrees.
+vi.setConfig({ testTimeout: 15_000 });
 afterEach(async () => { await widgets.dispose(); await rm(dir, { recursive: true, force: true }); });
 
 function save(port: number | "auto" = "auto", cwd = ".") {

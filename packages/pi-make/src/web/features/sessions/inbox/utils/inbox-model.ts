@@ -1,3 +1,4 @@
+import type { PluginHomeSessionLink } from "@manuelselch/pi-sdk/plugins";
 import type { ProjectCatalogue, Tab, TabStatus } from "../../../../types/view-types.js";
 import { projectSessions, sameSessionPath } from "../../utils/session-projection.js";
 
@@ -16,6 +17,18 @@ export interface InboxRow {
   modified?: number;
   status: TabStatus;
 }
+/** Presentation filter for Home only; it never changes the inbox or Later membership. */
+export function unclaimedHomeSession(claims: readonly PluginHomeSessionLink[], tabs: readonly Tab[]): (row: InboxRow) => boolean {
+  const ids = new Set(claims.flatMap(link => link.sessionId ? [link.sessionId] : []));
+  const paths = new Set(claims.flatMap(link => link.sessionPath ? [link.sessionPath] : []));
+  const livePaths = new Map(tabs.map(tab => [tab.sessionId, tab.sessionPath]));
+  return row => {
+    if (row.sessionId && ids.has(row.sessionId)) return false;
+    const path = row.path ?? (row.sessionId ? livePaths.get(row.sessionId) : undefined);
+    return !path || !paths.has(path);
+  };
+}
+
 export const INBOX_STATUS_LABEL: Record<TabStatus, string> = { blocked: "Needs you", idle: "Ready", running: "Working" };
 
 function checkoutConversationCounts(catalogue: ProjectCatalogue, tabs: readonly Tab[]) {

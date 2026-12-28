@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { MantineProvider } from "@mantine/core";
-import { createContext, StrictMode, useContext, useState, type ReactNode } from "react";
+import { createContext, StrictMode, useContext, useLayoutEffect, useState, type ReactNode } from "react";
 import { act, cleanup, fireEvent, render as renderUI, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { PluginUI } from "@manuelselch/pi-sdk/plugins";
-import { PluginComposerProvider, PluginMessageImages, PluginOverlayOutlet, PluginProvider, PluginUIOutlet, useComposerContributions, usePluginDraftIds, usePluginDraftPresence, usePluginCommands } from "../PluginProvider.js";
+import type { PluginHomeSectionProps, PluginUI } from "@manuelselch/pi-sdk/plugins";
+import { PluginComposerProvider, PluginMessageImages, PluginOverlayOutlet, PluginProvider, PluginUIOutlet, useComposerContributions, usePluginDraftIds, usePluginDraftPresence, usePluginCommands, usePluginHomeSections } from "../PluginProvider.js";
 import { host } from "./plugin-fixture.js";
 
 afterEach(cleanup);
@@ -59,6 +59,23 @@ it("runs composer hooks and renders composer and message UI inside plugin contex
   expect(screen.getByText("draft true")).toBeTruthy();
   expect(screen.getByText("images true")).toBeTruthy();
 });
+it("passes Home claim callbacks through the plugin boundary", () => {
+  const publish = vi.fn();
+  function Factory({ setClaimedSessions }: PluginHomeSectionProps) {
+    const { draft } = useStateFixture();
+    useLayoutEffect(() => { setClaimedSessions(draft ? [] : [{ sessionPath: "/factory" }]); }, [draft, setClaimedSessions]);
+    return <Action />;
+  }
+  const contribution: PluginUI<ReactNode> = { ...ui, contributions: [{ id: "draft.home", placement: "home.section", layout: "lead", Component(props) { return <Factory {...props}/>; } }] };
+  function Sections() {
+    return usePluginHomeSections().map(({ id, Component }) => <Component key={id} setClaimedSessions={publish}/>);
+  }
+  render(<PluginProvider plugins={[{ id: "draft", ui: contribution }]} host={host}><Sections /></PluginProvider>);
+  expect(publish).toHaveBeenLastCalledWith([{ sessionPath: "/factory" }]);
+  fireEvent.click(screen.getByText("draft false"));
+  expect(publish).toHaveBeenLastCalledWith([]);
+});
+
 it("contains contributed render failures and withdraws only the failed activation", () => {
   const error = vi.spyOn(console, "error").mockImplementation(() => {});
   const onPluginError = vi.fn();

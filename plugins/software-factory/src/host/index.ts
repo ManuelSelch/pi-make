@@ -13,6 +13,7 @@ export interface FactoryServices {
   getSession(id: string): Promise<{ projectPath: string; sessionPath?: string; status: "idle" | "running" | "blocked" }>;
   createSession(projectPath: string): Promise<string>;
   openSavedSession(sessionPath: string): Promise<string>;
+  archiveSession(sessionPath: string, archived: boolean): Promise<void>;
   runSessionTurn(sessionId: string, message: string, signal?: AbortSignal, hidden?: boolean): Promise<void>;
   onSessionInput(handler: (id: string, input: { sessionPath?: string; isStreaming: boolean; text: string; record(text: string): void }) => Promise<boolean>): () => void;
   recordSessionNotice(sessionId: string, text: string): Promise<void>;
@@ -97,6 +98,7 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
             if (opened.projectPath !== run.worktree || opened.status !== "idle") throw new Error("Factory session is not ready.");
             return { sessionId: id, sessionPath: opened.sessionPath };
           },
+          archiveSession: path => services.archiveSession(path, true),
           async replyNotice(run, message) {
             const live = run.sessionId && await services.getSession(run.sessionId).catch(() => undefined);
             const id = live ? run.sessionId : run.sessionPath && await services.openSavedSession(run.sessionPath);
@@ -141,12 +143,14 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
           stop: () => { controller.abort(); clearInterval(timer); },
         };
       }
+      async function sessionScope(projectPath: string) {
+        for (const [id, current] of active) {
+          if (await current.matches(projectPath) && current === active.get(id)) return current;
+        }
+      }
       async function scope(input: RunScope) {
         if ("repositoryId" in input) return active.get(input.repositoryId);
-        const session = await services.getSession(input.sessionId);
-        for (const [id, current] of active) {
-          if (await current.matches(session.projectPath) && current === active.get(id)) return current;
-        }
+        return sessionScope((await services.getSession(input.sessionId)).projectPath);
       }
       function boardFor(current?: ActiveSetup): Board {
         if (!current) return empty("unavailable");
@@ -177,6 +181,15 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
           if (!saved.length) return empty(failed || loading ? "unavailable" : "unconfigured");
           const current = await scope({ sessionId });
           return current ? boardFor(current) : empty("other-repo");
+        },
+        async "session-run"({ sessionId }) {
+          if (!active.size) return null;
+          const session = await services.getSession(sessionId);
+          const current = await sessionScope(session.projectPath);
+          const board = boardFor(current);
+          const run = board.active.find(item => item.sessionId === sessionId)
+            ?? board.active.find(item => session.sessionPath && item.sessionPath === session.sessionPath);
+          return run ? { run, status: board.status } : null;
         },
         async "home-board"() {
           return { status: failed || loading ? "unavailable" as const : "ready" as const, repositories: saved.map(setup => {
