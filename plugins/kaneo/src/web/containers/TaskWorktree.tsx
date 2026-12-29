@@ -4,7 +4,7 @@ import { IconArrowUpRight, IconPlus } from "@tabler/icons-react";
 import type { PluginUIHost } from "@manuelselch/pi-sdk/plugins";
 import { WorktreeLauncher } from "@manuelselch/pi-plugin-worktrees/web";
 import { kaneoContract, type KaneoTaskDetail, type KaneoWorktree } from "../../contract.js";
-import { suggestedWorktreeName } from "../components/CopyWorktreeName.js";
+import { suggestedWorktreeName, taskWorktreePrompt } from "../../task-worktree.js";
 
 export function TaskWorktree({ host, sessionId, projectId, task }: {
   host: PluginUIHost; sessionId: string; projectId: string; task: KaneoTaskDetail;
@@ -17,7 +17,7 @@ export function TaskWorktree({ host, sessionId, projectId, task }: {
   const [revision, retry] = useState(0);
   const { request } = host;
   const taskId = task.id;
-  const seed = (id: string) => host.seedSessionDraft?.(id, [`Work on ${task.ticketId}: ${task.title}`, task.description.trim()].filter(Boolean).join("\n\n"));
+  const seed = (id: string) => host.seedSessionDraft?.(id, taskWorktreePrompt(task));
 
   useEffect(() => {
     if (!host.connected) return;

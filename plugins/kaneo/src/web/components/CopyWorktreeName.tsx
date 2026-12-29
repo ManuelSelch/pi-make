@@ -2,13 +2,8 @@ import { ActionIcon, Text, VisuallyHidden } from "@mantine/core";
 import { useClipboard } from "@mantine/hooks";
 import { IconCheck, IconCopy } from "@tabler/icons-react";
 
-function slug(text: string): string {
-  return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-}
-
-export function suggestedWorktreeName(ticketId: string, title: string) {
-  return [slug(ticketId), slug(title)].filter(Boolean).join("-").slice(0, 200).replace(/-$/, "");
-}
+import { suggestedWorktreeName } from "../../task-worktree.js";
+export { suggestedWorktreeName } from "../../task-worktree.js";
 
 export function CopyWorktreeName({ ticketId, title }: { ticketId: string; title: string }) {
   const { copied, copy, error, reset } = useClipboard();

@@ -131,7 +131,11 @@ export const repositoryId = (projectPath: string) => digest(projectPath);
 export function homePaths(agentDirectory = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent")) {
   const directory = join(agentDirectory, "pi-chat", "software-factory");
   const settings = join(directory, "repositories.json");
+  const pipelineModule = () => realpath(join(agentDirectory, "extensions", "pipeline", "core", "pipeline.ts")).catch(() => {
+    throw new SetupFailure("pipeline-unavailable", "Could not locate the Pi pipeline extension on Home.");
+  });
   return {
+    pipelineModule,
     async read() {
       const raw = await readFile(settings, "utf8").catch((error: NodeJS.ErrnoException) => {
         if (error.code === "ENOENT") return undefined;
@@ -144,11 +148,8 @@ export function homePaths(agentDirectory = process.env.PI_CODING_AGENT_DIR || jo
       // Capacity changes must not change the state binding or replace existing worktrees.
       const binding = digest(JSON.stringify(homeSetupSchema.parse(setup)));
       const repo = digest(setup.scope.repository).slice(0, 24);
-      const pipelineModule = await realpath(join(agentDirectory, "extensions", "pipeline", "core", "pipeline.ts")).catch(() => {
-        throw new SetupFailure("pipeline-unavailable", "Could not locate the Pi pipeline extension on Home.");
-      });
       const config: Config = {
-        ...setup.target, stateFile: join(directory, `${binding}.json`), pipelineModule,
+        ...setup.target, stateFile: join(directory, `${binding}.json`), pipelineModule: await pipelineModule(),
         worktrees: join(homedir(), ".worktrees", basename(setup.target.repository), "software-factory"),
         previousWorktrees: join(directory, "worktrees", repo),
         remote: "origin", kaneoProjectId: setup.scope.projectId, factoryAssigneeId: setup.account, reviewerId: setup.reviewerId, statuses: setup.statuses,

@@ -14,6 +14,7 @@ export function createKaneoPlugin(services: KaneoServices, options: KaneoOptions
   });
 }
 export * from "../contract.js";
+export { suggestedWorktreeName, taskWorktreePrompt } from "../task-worktree.js";
 export type { KaneoOptions } from "./api.js";
 export { kaneoFactoryContract, type FactoryKaneoScope } from "./factory-connection.js";
 export { createKaneoHost, type KaneoServices } from "./host.js";

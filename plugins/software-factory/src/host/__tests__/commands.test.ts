@@ -4,7 +4,7 @@ import { access, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { expect, test, vi } from "vitest";
-import { createCommands } from "../commands.js";
+import { checkLocalPipeline, createCommands } from "../commands.js";
 import type { Config } from "../config.js";
 
 // Real Git and pipeline subprocesses may contend with other integration tests.
@@ -37,6 +37,28 @@ async function setup() {
   const item: Run = { id: "task", ticket: "T-1", title: "Test", step: "merge", since: 0, attempts: 0 };
   return { root, repository, remote, git, raw, commands, item, config, pipeline, pipelineModule };
 }
+
+test("local verification runs all suites, returns failure logs, and does not pass omitted suites", async () => {
+  const f = await setup();
+  const signal = new AbortController().signal;
+  try {
+    await f.pipeline(`
+      if (selection !== 'all' || options.affectedBase !== undefined) throw new Error('expected full run');
+      return [{suite: 'unit', outcome: 'passed'}];
+    `, "{unit:{}, tooling:{}}");
+    expect(await checkLocalPipeline(f.repository, f.pipelineModule, signal)).toMatchObject({
+      ok: false, suites: [{ name: "unit", status: "passed" }, { name: "tooling", status: "not-run" }],
+    });
+    const logPath = join(f.root, "unit.log");
+    await writeFile(logPath, "Failure output\n");
+    await f.pipeline(`return [{suite: 'unit', outcome: 'failed', logPath: ${JSON.stringify(logPath)}}];`);
+    expect(await checkLocalPipeline(f.repository, f.pipelineModule, signal)).toMatchObject({
+      ok: false, failures: [{ suite: "unit", outcome: "failed", logPath }],
+    });
+    await f.pipeline("throw Object.assign(new Error('busy'), {code: 'PI_PIPELINE_BUSY'});");
+    await expect(checkLocalPipeline(f.repository, f.pipelineModule, signal)).rejects.toThrow("Pi Pipeline is busy");
+  } finally { await rm(f.root, { recursive: true, force: true }); }
+});
 
 test("uses readable, distinct branch and folder names with Git-safe slugs", async () => {
   const f = await setup();

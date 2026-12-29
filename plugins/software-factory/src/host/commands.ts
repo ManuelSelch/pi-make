@@ -55,23 +55,47 @@ const interrupted = stop.signal.aborted || !!(config.prepare && results?.length 
 process.stdout.write(JSON.stringify(results === null ? null : { mode, configFingerprint, suites: Object.keys(config.suites), interrupted, results }));
 `;
 
+async function runCommand(cancellation: AbortSignal, command: string, args: string[], cwd: string, timeout = 60_000, waitForStop = false) {
+  cancellation.throwIfAborted();
+  const running = exec(command, args, {
+    cwd, signal: waitForStop ? undefined : cancellation, timeout, maxBuffer: 1024 * 1024,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
+  });
+  // Wait for the pipeline runner to cancel and reap its jobs before releasing the checkout.
+  const abort = () => { running.child.kill("SIGTERM"); };
+  if (waitForStop) cancellation.addEventListener("abort", abort, { once: true });
+  try { return (await running).stdout.trim(); }
+  finally { if (waitForStop) cancellation.removeEventListener("abort", abort); }
+}
+
+async function runPipeline(path: string, module: string, comparison: unknown, signal: AbortSignal) {
+  const raw = await runCommand(signal, process.execPath, ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e", pipelineRunner, module, JSON.stringify(comparison)], path, 1_800_000, true);
+  return pipelineOutput.parse(JSON.parse(raw));
+}
+
+export async function checkLocalPipeline(path: string, module: string, signal: AbortSignal) {
+  const output = await runPipeline(path, module, null, signal).catch(error => {
+    signal.throwIfAborted();
+    const stderr = (error as { stderr?: string }).stderr?.trim();
+    throw new Error(stderr ? `Pi Pipeline could not run:\n${stderr.slice(0, 1500)}` : "Pi Pipeline could not run. Check its setup and approval.");
+  });
+  signal.throwIfAborted();
+  if (!output) throw new Error("Pi Pipeline is busy. Wait for the other run to finish, then retry.");
+  const failures = output.results.filter(result => result.outcome !== "passed");
+  const suites: CheckSummary["suites"] = output.suites.map(name => ({ name,
+    status: failures.some(result => result.suite === name) ? "failed" : output.results.some(result => result.suite === name) ? "passed" : "not-run",
+  }));
+  return { ok: !output.interrupted && !failures.length && suites.every(suite => suite.status === "passed"), suites,
+    failures: failures.map(({ suite, job, outcome, logPath }) => ({ suite, job, outcome, logPath })),
+    changed: output.results.some(result => result.changedDuringRun),
+  };
+}
+
 export function createCommands(config: Config, signal: AbortSignal, verifyTarget?: () => Promise<void>) {
   const remoteRef = `refs/software-factory/${digest(`${config.remote}\0${config.branch}`).slice(0, 20)}`;
   const taskKey = (id: string) => digest(`${config.kaneoProjectId}\0${id}`);
-  async function run(command: string, args: string[], cwd: string, timeout = 60_000, operation?: AbortSignal, waitForStop = false) {
-    const cancellation = operation ? AbortSignal.any([signal, operation]) : signal;
-    cancellation.throwIfAborted();
-    const running = exec(command, args, {
-      cwd, signal: waitForStop ? undefined : cancellation, timeout, maxBuffer: 1024 * 1024,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" },
-    });
-    // The local pipeline runner handles SIGTERM, cancels and reaps its child jobs.
-    // Wait for that runner to close rather than resolving as soon as the signal is sent.
-    const abort = () => { running.child.kill("SIGTERM"); };
-    if (waitForStop) cancellation.addEventListener("abort", abort, { once: true });
-    try { return (await running).stdout.trim(); }
-    finally { if (waitForStop) cancellation.removeEventListener("abort", abort); }
-  }
+  const run = (command: string, args: string[], cwd: string, timeout?: number, operation?: AbortSignal) =>
+    runCommand(operation ? AbortSignal.any([signal, operation]) : signal, command, args, cwd, timeout);
   const git = (cwd: string, ...args: string[]) => run("git", ["-c", "core.hooksPath=/dev/null", ...args], cwd);
   const gitCommon = async (path: string) => realpath(await git(path, "rev-parse", "--path-format=absolute", "--git-common-dir"));
   async function verifyRemote() {
@@ -245,8 +269,7 @@ export function createCommands(config: Config, signal: AbortSignal, verifyTarget
         if ([...files].some(file => !reviewedFiles.has(file))) return { kind: "scope" };
       }
       const comparison = await checkComparison(path, candidate, item);
-      const raw = await run(process.execPath, ["--import", import.meta.resolve("tsx"), "--input-type=module", "-e", pipelineRunner, config.pipelineModule, JSON.stringify(comparison)], path, 1_800_000, operation, true);
-      const output = pipelineOutput.parse(JSON.parse(raw));
+      const output = await runPipeline(path, config.pipelineModule, comparison, operation ? AbortSignal.any([signal, operation]) : signal);
       if (output === null) return { kind: "busy" };
       const { mode, configFingerprint, results } = output;
       if (!await currentCandidate(path, candidate) || results.some(result => result.changedDuringRun)) return { kind: "changed" };

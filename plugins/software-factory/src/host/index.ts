@@ -1,15 +1,18 @@
 import { basename } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { definePlugin, type PluginAgentSessions, type RemoteContractClient } from "@manuelselch/pi-sdk/plugins";
-import { kaneoFactoryContract } from "@manuelselch/pi-plugin-kaneo/host";
+import { kaneoContract, kaneoFactoryContract } from "@manuelselch/pi-plugin-kaneo/host";
+import { worktreesContract } from "@manuelselch/pi-plugin-worktrees/host";
 import { Type } from "typebox";
 import { factoryContract, type Board, type RepositorySettings, type RunScope, type Selection } from "../contract.js";
-import { createCommands } from "./commands.js";
+import { checkLocalPipeline, createCommands } from "./commands.js";
+import { createLocalFactory, type LocalReport } from "./local-tools.js";
 import { discoverTarget, homePaths, repositoryId as repoId, SetupFailure, trackerProjectKey, type HomeSetup, type RepositorySetup } from "./config.js";
 import { createCoordinator } from "./coordinator.js";
 import { openStore, reportSchema } from "./state.js";
 
 export interface FactoryServices {
+  getSessions(projectPaths: readonly string[]): Promise<Array<{ sessionId: string; status: "idle" | "running" | "blocked" }>>;
   getSession(id: string): Promise<{ projectPath: string; sessionPath?: string; status: "idle" | "running" | "blocked" }>;
   createSession(projectPath: string): Promise<string>;
   openSavedSession(sessionPath: string): Promise<string>;
@@ -24,6 +27,11 @@ const setupFailure = (error: unknown): Selection => error instanceof SetupFailur
   ? { ...missing(error.kind), ...(error.branch ? { branch: error.branch } : {}) }
   : missing("unavailable");
 type Kaneo = RemoteContractClient<typeof kaneoFactoryContract>;
+function unwrap<T>(result: { ok: true; value: T } | { ok: false; error: { message: string } }): T {
+  if (!result.ok) throw new Error(result.error.message);
+  return result.value;
+}
+const localTask = Type.String({ minLength: 1, description: "Exact Kaneo ticket (e.g. APP-42) or task ID in the current repository’s mapped project." });
 type ActiveSetup = {
   loop: ReturnType<typeof createCoordinator>; matches: (path: string) => Promise<boolean>; wake(): void; stop(): void;
   ensureVerified(): Promise<boolean>; verificationFailed(): boolean; reloadQueue(): Promise<boolean>;
@@ -31,15 +39,57 @@ type ActiveSetup = {
 
 export function createFactoryPlugin(services: FactoryServices, agentDirectory?: string) {
   const active = new Map<string, ActiveSetup>();
+  let local: ReturnType<typeof createLocalFactory> | undefined;
+  const localWorkers = new Map<string, { id: string; lastReport?: { report: LocalReport; reportedAt: string } }>();
   const managing = (id: string) => [...active.values()].find(({ loop }) => loop.managesTurn(id))?.loop;
   const sessionTools = (pi: Pick<ExtensionAPI, "on" | "registerTool">, sessions: PluginAgentSessions) => {
+    function orchestration(nativeId: string) {
+      const id = sessions.viewSessionId(nativeId);
+      if (!id || !local || sessions.signal.aborted) throw new Error("Factory orchestration is not available in this session.");
+      if (managing(id) || [...localWorkers.values()].some(worker => worker.id === id))
+        throw new Error("Use orchestration tools from the planning session, not a Factory worker.");
+      return { id, tools: local };
+    }
+    const result = (details: object) => ({ content: [{ type: "text" as const, text: JSON.stringify(details) }], details });
+    pi.registerTool({
+      name: "factory_start", label: "Start task worktree",
+      description: "Start an explicitly selected Kaneo task in a linked worktree and send its kickoff. Reuses an existing linked checkout without resending the prompt. Does not claim tracker status, push, or merge.",
+      parameters: Type.Object({ task: localTask, base: Type.Optional(Type.String({ description: "Optional local base ref, e.g. refs/heads/main. Defaults to the Worktrees launcher’s local base." })) }),
+      async execute(_call, value, _signal, _update, ctx) {
+        const { id, tools } = orchestration(ctx.sessionManager.getSessionId());
+        return result(await tools.start(id, value.task.trim(), value.base?.trim()));
+      },
+    });
+    pi.registerTool({
+      name: "factory_status", label: "Task worktree status",
+      description: "Inspect a linked task worktree, its open sessions, last worker report, and latest local verification. An idle session does not mean work is ready for review.",
+      parameters: Type.Object({ task: localTask }),
+      async execute(_call, value, _signal, _update, ctx) {
+        const { id, tools } = orchestration(ctx.sessionManager.getSessionId());
+        return result(await tools.status(id, value.task.trim()));
+      },
+    });
+    pi.registerTool({
+      name: "factory_verify", label: "Verify task locally",
+      description: "Run the full approved Pi pipeline in an idle, clean task worktree based on the primary checkout’s current local branch. Reports evidence for the exact commits checked. Does not fetch, push, merge, or run GitHub CI.",
+      parameters: Type.Object({ task: localTask }),
+      async execute(_call, value, signal, _update, ctx) {
+        const { id, tools } = orchestration(ctx.sessionManager.getSessionId());
+        return result(await tools.verify(id, value.task.trim(), signal ?? new AbortController().signal));
+      },
+    });
     pi.registerTool({
       name: "factory_report", label: "Report factory result",
-      description: "For a managed Software Factory session only. At the end of the turn, report ready, question or blocker. Include the complete question or blocker as detail.",
+      description: "For a Software Factory worker session. At the end of the turn, report ready, question or blocker. Include the complete question or blocker as detail.",
       parameters: Type.Object({ kind: Type.Union([Type.Literal("ready"), Type.Literal("question"), Type.Literal("blocker")]), detail: Type.Optional(Type.String()) }),
       async execute(_call, value, _signal, _update, ctx) {
         const id = sessions.viewSessionId(ctx.sessionManager.getSessionId());
         const report = reportSchema.parse(value);
+        const worker = id && [...localWorkers.values()].find(worker => worker.id === id);
+        if (worker) {
+          worker.lastReport = { report, reportedAt: new Date().toISOString() };
+          return result({ recorded: true, message: "Recorded for the orchestrator. No checks, merge, or push were triggered." });
+        }
         if (!id || !await managing(id)?.report(id, report)) throw new Error("No running factory turn can accept this result.");
         return { content: [{ type: "text", text: report.kind === "ready" ? "Ready for integration and checks." : report.detail }], details: {} };
       },
@@ -51,7 +101,7 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
     });
   };
   const plugin = definePlugin({
-    id: "software-factory", provides: [factoryContract], requires: [kaneoFactoryContract],
+    id: "software-factory", provides: [factoryContract], requires: [kaneoFactoryContract, kaneoContract, worktreesContract],
     host: async () => ({ async setup(context) {
       const paths = homePaths(agentDirectory);
       const kaneo = context.consume(kaneoFactoryContract);
@@ -60,7 +110,57 @@ export function createFactoryPlugin(services: FactoryServices, agentDirectory?: 
       let loading = true;
       let configuring = false;
       let reconfiguring: string | undefined;
-      context.onCleanup(() => { for (const current of active.values()) current.stop(); active.clear(); });
+      const lifetime = new AbortController();
+      const tasks = context.consume(kaneoContract);
+      const worktrees = context.consume(worktreesContract);
+      local = createLocalFactory({
+        async resolve(sessionId, selection, includeDescription) {
+          const board = unwrap(await tasks.tasks({ sessionId }));
+          const match = board.tasks.find(task => task.id === selection || task.ticketId === selection.toUpperCase());
+          if (!match) throw new Error("Task not found in this repository’s mapped Kaneo project.");
+          const projectId = board.mapping.projectId;
+          const { projectPath } = await services.getSession(sessionId);
+          const { repositoryPath: repository } = unwrap(await worktrees["launch-context"]({ projectPath }));
+          const checkout = unwrap(await tasks["worktree-link"]({ sessionId, projectId, taskId: match.id }));
+          const description = includeDescription && !checkout ? unwrap(await tasks.detail({ sessionId, taskId: match.id })).description : "";
+          return { task: { ...match, description }, repository, projectId, checkout };
+        },
+        async create(repository, branch, requestedBase) {
+          lifetime.signal.throwIfAborted();
+          const launch = unwrap(await worktrees["launch-context"]({ projectPath: repository }));
+          const base = requestedBase ?? launch.defaultBase;
+          if (!launch.local.includes(base)) throw new Error("Choose an existing local base ref, e.g. refs/heads/main.");
+          const checkout = unwrap(await worktrees["add-checkout"]({ projectPath: repository, branch, base }));
+          return { ...checkout, branch };
+        },
+        async save(sessionId, { projectId, task }, checkout) {
+          return unwrap(await tasks["save-worktree-link"]({ sessionId, projectId, taskId: task.id, checkout }));
+        },
+        async kickoff(_source, path, prompt) {
+          lifetime.signal.throwIfAborted();
+          const id = await services.createSession(path);
+          lifetime.signal.throwIfAborted();
+          localWorkers.set(path, { id });
+          void services.runSessionTurn(id, prompt, lifetime.signal).catch(() =>
+            services.recordSessionNotice(id, "Factory could not finish the kickoff turn. Inspect this session before continuing."),
+          ).catch(() => undefined);
+          return id;
+        },
+        sessions: path => services.getSessions([path]),
+        lastReport: path => localWorkers.get(path)?.lastReport,
+        async assertManual({ repository, projectId, task }) {
+          const id = repoId(repository);
+          const configured = saved.find(setup => repoId(setup.target.repository) === id && setup.scope.projectId === projectId);
+          if (!configured) return;
+          const trackerTask = await kaneo.lookup({ scope: configured.scope, id: task.id });
+          const run = active.get(id)?.loop.board().active.some(run => run.id === task.id);
+          if (run || trackerTask.assigneeId === configured.account) throw new Error("This task belongs to the automatic Factory. Use its run controls instead.");
+        },
+        async check(path, signal) {
+          return checkLocalPipeline(path, await paths.pipelineModule(), AbortSignal.any([signal, lifetime.signal]));
+        },
+      });
+      context.onCleanup(() => { lifetime.abort(); local = undefined; localWorkers.clear(); for (const current of active.values()) current.stop(); active.clear(); });
       context.onCleanup(services.onSessionInput(async (id, input) => {
         if (context.signal.aborted) return false;
         for (const current of active.values()) {

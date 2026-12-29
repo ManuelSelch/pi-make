@@ -1,5 +1,14 @@
 # Software Factory
 
+## Agent-led local work
+
+- Enable **Software Factory**, **Tasks (Kaneo)**, and **Worktrees**. Map the repository in Tasks. No Factory repository setup or GitHub connection is needed for these tools.
+- `factory_start` takes a task ID or ticket such as `APP-42` in the current repository’s mapped project. It uses the same branch name, task link, and prompt as **Start work**, but sends the prompt in a new session. An existing link is returned without creating another worker or resending the prompt. Tasks assigned to the automatic Factory account are not started by these tools.
+- `factory_status` shows the linked checkout, open sessions, last worker report, and local verification. An idle worker is not necessarily ready. Worktree links survive server restarts; reports and verification evidence are kept only for the current plugin activation.
+- `factory_verify` runs the full approved Pi pipeline in an idle, clean task worktree. The task branch must contain the current commit of the primary checkout’s local branch. If the task commit, target branch, or target commit changes, previous evidence becomes stale. No fetch, push, merge, or CI is triggered by these tools. Review and merge separately with Worktrees.
+
+## Automatic work
+
 - Each configured repository has an independent coordinator and defaults to five workers. A run is one execution of a task; a worker executes one agent turn in that run's isolated worktree. Extra tasks wait when all workers are busy.
 - Waiting for a reply, push approval, or GitHub CI does not occupy a worker. Resumed agent turns use available slots without interrupting active turns.
 - **Home** shows a compact Sessions inbox above Tiny Software Factory. Sessions linked to reachable active Factory runs appear only in Factory; the full session inbox is unchanged. Select a station count to filter Active runs; clear it to restore Active runs and Queued. Pin a run to see its station and recorded rework path. Done is the output arrow after successful CI, not a station.

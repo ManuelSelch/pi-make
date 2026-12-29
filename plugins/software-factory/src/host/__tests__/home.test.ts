@@ -21,6 +21,56 @@ vi.mock("../commands.js", () => ({
   }),
 }));
 
+test("registers local orchestration tools without configuring an automatic Factory repository", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "factory-local-host-"));
+  const signal = new AbortController().signal;
+  const cleanup: Array<() => void> = [];
+  const root = join(directory, "repo");
+  const checkout = { projectPath: join(directory, "task"), branch: "app-1-add-task" };
+  const services = {
+    getSession: vi.fn(async () => ({ projectPath: root, status: "idle" as const })), getSessions: vi.fn(async () => []),
+    createSession: vi.fn(async () => "worker"), runSessionTurn: vi.fn(async () => {}),
+    archiveSession: vi.fn(), openSavedSession: vi.fn(), onSessionInput: () => () => {}, recordSessionNotice: vi.fn(),
+  } satisfies FactoryServices;
+  const factory = createFactoryPlugin(services, directory);
+  const registerTool = vi.fn();
+  const task = { id: "task-1", ticketId: "APP-1", title: "Add task", description: "Task scope." };
+  let link: typeof checkout | null = null;
+  const addCheckout = vi.fn(async () => ({ ok: true, value: { projectPath: checkout.projectPath } }));
+  const contracts = {
+    kaneo: {
+      tasks: async () => ({ ok: true, value: { mapping: { projectId: "project" }, tasks: [task] } }),
+      detail: async () => ({ ok: true, value: task }),
+      "worktree-link": async () => ({ ok: true, value: link }),
+      "save-worktree-link": async (input: { checkout: typeof checkout }) => ({ ok: true, value: link = input.checkout }),
+    },
+    worktrees: {
+      "launch-context": async () => ({ ok: true, value: { repositoryPath: root, defaultBase: "refs/heads/main", local: ["refs/heads/main"] } }),
+      "add-checkout": addCheckout,
+    },
+  };
+  try {
+    await (await factory.plugin.host!()).setup({
+      signal, provide: vi.fn(), consume: ({ id }: { id: keyof typeof contracts }) => contracts[id],
+      onCleanup: (callback: () => void) => cleanup.push(callback),
+    } as unknown as HostPluginContext);
+    factory.sessionTools({ registerTool, on: vi.fn() }, { signal, viewSessionId: id => id, startSession: vi.fn(), relocateWhenIdle: vi.fn() });
+    const call = (name: string, value: object, id = "planner") => registerTool.mock.calls.find(([tool]) => tool.name === name)![0]
+      .execute("call", value, signal, undefined, { sessionManager: { getSessionId: () => id } });
+    await expect(call("factory_verify", { task: "APP-1" })).rejects.toThrow("No linked task worktree");
+    expect(await call("factory_start", { task: "APP-1" })).toMatchObject({ details: { started: true, checkout, sessionId: "worker" } });
+    expect(addCheckout).toHaveBeenCalledExactlyOnceWith({ projectPath: root, branch: checkout.branch, base: "refs/heads/main" });
+    expect(services.runSessionTurn).toHaveBeenCalledExactlyOnceWith("worker", expect.stringContaining("Work on APP-1: Add task\n\nTask scope."), expect.any(AbortSignal));
+    await call("factory_report", { kind: "blocker", detail: "Needs a decision." }, "worker");
+    expect(await call("factory_status", { task: "task-1" })).toMatchObject({ details: { checkout, lastReport: { report: { kind: "blocker", detail: "Needs a decision." } } } });
+    expect(await call("factory_start", { task: "task-1" })).toMatchObject({ details: { started: false, checkout } });
+    expect(services.createSession).toHaveBeenCalledTimes(1);
+  } finally {
+    cleanup.reverse().forEach(callback => callback());
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("Home isolates same-ID runs and retains other repositories when a binding is unavailable", async () => {
   const directory = await mkdtemp(join(tmpdir(), "factory-home-"));
   let cleanup: (() => void) | undefined;
@@ -57,7 +107,7 @@ test("Home isolates same-ID runs and retains other repositories when a binding i
       sessionPath: id === "reopened-alpha" ? join(directory, "alpha.jsonl") : undefined }));
     const archiveSession = vi.fn<FactoryServices["archiveSession"]>().mockResolvedValue(undefined);
     const service = createFactoryPlugin({
-      getSession, archiveSession,
+      getSession, getSessions: vi.fn(), archiveSession,
       createSession: vi.fn(), openSavedSession: vi.fn(), runSessionTurn: vi.fn(),
       onSessionInput: () => () => {}, recordSessionNotice: vi.fn(),
     }, directory);
